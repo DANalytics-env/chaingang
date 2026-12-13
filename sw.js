@@ -1,12 +1,22 @@
 // Service worker: a small script the browser runs in the background.
 // It saves the app's files on the phone so the scorecard opens with no signal.
 // Change VERSION whenever you deploy a new index.html so phones pick up the update.
-const VERSION = "v1";
+const VERSION = "v18";
 const CACHE = "chaingang-" + VERSION;
-const FILES = ["./", "index.html", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png"];
+const FILES = ["./", "index.html", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png", "fonts/montserrat-latin.woff2", "brand/powered-by-danalytics.svg", "lib/qrcode.js", "lib/jsQR.js"];
 
 self.addEventListener("install", e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then(async c => {
+    await c.addAll(FILES);
+    // Optional extras made by scripts/fetch_course_assets.py: elevation profiles and aerial tiles.
+    // If they aren't there yet, the app still works.
+    await c.add("data/elevation.json").catch(() => {});
+    await c.addAll(["aerial/course.json", "aerial/course.jpg"]).catch(() => {});
+    try {
+      const r = await fetch("aerial/index.json");
+      if (r.ok) { const j = await r.clone().json(); await c.put("aerial/index.json", r); await c.addAll(j.tiles.map(t => "aerial/" + t + ".jpg")); }
+    } catch (err) {}
+  }).then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", e => {
@@ -23,7 +33,7 @@ self.addEventListener("fetch", e => {
       .catch(() => caches.match("./")));
     return;
   }
-  if (url.origin === location.origin || url.hostname.endsWith("fonts.googleapis.com") || url.hostname.endsWith("fonts.gstatic.com")) {
+  if (url.origin === location.origin || url.hostname.endsWith("fonts.gstatic.com")) {
     // Icons and fonts: use the saved copy right away, refresh it in the background
     e.respondWith(caches.match(e.request).then(hit => {
       const net = fetch(e.request).then(r => { if (r.ok || r.type === "opaque") { const copy = r.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); } return r; }).catch(() => hit);
