@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chain Gang · Disc Golf Scorecard</title>
+<meta name="description" content="Chain Gang: a free disc golf scorecard. No app store, no account, works offline.">
+<meta name="theme-color" content="#2f4a3a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: friendly field tool, quick to thumb on a tee pad
+   IDEA: the paper scorecard + pencil you'd grab at the kiosk, shared by two players
+   PICTURE: the live card itself — hole rows with a column per player, scoreboard on top
+   COLOUR and TYPE: high-desert sand, juniper green, sunset-orange disc accent; Barlow Condensed numbers, Inter text
+   LAYOUT: one column on phone; card left / history right on wide screens */
+:root{color-scheme:light dark;--bg:light-dark(#f4ede1,#141a16);--card:light-dark(#fffaf2,#1d251f);--ink:light-dark(#1e2420,#ece6da);--mute:light-dark(#6b675e,#a39f94);--line:light-dark(#e2d8c6,#2f3a32);--jun:light-dark(#2f4a3a,#8fb79c);--acc:#e4572e;--good:light-dark(#2f7a4f,#7fd19e);--bad:light-dark(#b23a1c,#ff8a65)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+.num{font-family:"Barlow Condensed",Inter,sans-serif;font-variant-numeric:tabular-nums}
+button,select,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:0;border-radius:10px;min-height:44px;padding:0 16px;background:var(--line)}
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.primary{background:var(--acc);color:#fff;font-weight:600}
+.under{color:var(--good)}.over{color:var(--bad)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{background:var(--jun);color:light-dark(#f4ede1,#141a16);padding:18px max(5vw,16px) 22px}
+header h1{margin:0;font:700 34px/1.05 "Barlow Condensed",sans-serif;text-wrap:balance}
+header p{margin:4px 0 0;font-size:14px;opacity:.85}
+.wrap{max-width:1240px;margin:0 auto;padding:18px max(3vw,10px) 48px;display:grid;gap:20px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:900px){.wrap{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr)}}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px}
+.panel h2{margin:0 0 10px;font:700 24px/1.1 "Barlow Condensed",sans-serif}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+select,input,textarea{min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:8px 10px;font-size:16px}
+.board{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin:12px 0 4px}
+.chip{border:1px solid var(--line);border-radius:12px;padding:8px 10px}
+.chip .nm{display:flex;gap:6px;align-items:center}
+.chip input{min-height:36px;padding:4px 8px;flex:1;font-weight:600}
+.chip .x{min-height:36px;width:36px;padding:0;font-size:18px}
+.chip .rel{font-size:44px;font-weight:700;line-height:1.05}
+.chip small{display:block;color:var(--mute);font-size:13px}
+.holes{list-style:none;margin:6px 0 0;padding:0}
+.hole{display:grid;grid-template-columns:58px repeat(var(--n),minmax(0,1fr));align-items:center;gap:6px;padding:6px 0;border-top:1px solid var(--line)}
+.hole .n{font-size:28px;font-weight:700;color:var(--jun);line-height:1}
+.hole .meta{display:block;font-size:12px;color:var(--mute);white-space:nowrap}
+.step{display:flex;align-items:center;justify-content:center;gap:4px}
+.step button{width:40px;padding:0;font-size:22px;font-weight:600}
+.step .s{width:34px;text-align:center;font-size:28px;font-weight:700;border-radius:8px}
+.many .step{flex-direction:column-reverse}
+.many .step button{min-height:36px;width:44px}
+.s.b{background:light-dark(#d9efe1,#24402f)}.s.e{background:light-dark(#c4e3cf,#2d5a3d)}.s.o{background:light-dark(#f7d9cf,#4a2a20)}.s.d{background:light-dark(#efbfae,#6a2f1f)}.s.z{color:var(--mute)}
+.note{font-size:13px;color:var(--mute);margin:10px 0 0}
+textarea{width:100%;min-height:60px;margin-top:10px;resize:vertical}
+.msg{min-height:20px;font-size:14px;color:var(--jun);margin-top:6px;font-weight:500}
+</style>
+<header>
+  <h1>Chain Gang</h1>
+  <p>Carson Ridge Disc Golf Park. Score together hole by hole. Handicaps, head-to-head and milestones build as you play.</p>
+</header>
+
+<main class="wrap">
+<section class="panel" aria-labelledby="cardh">
+  <h2 id="cardh">Today's round</h2>
+  <div class="row">
+    <select id="course" aria-label="Course"></select>
+    <input type="date" id="date" aria-label="Date">
+    <button id="addp">+ Player</button>
+  </div>
+  <div class="board" id="board"></div>
+  <ol class="holes" id="holes"></ol>
+  <textarea id="notes" placeholder="Notes: wind, discs, what clicked…" aria-label="Round notes"></textarea>
+  <div class="row" style="margin-top:12px">
+    <button class="primary" id="save">Save round</button>
+    <button id="clear">Clear card</button>
+  </div>
+  <div class="msg" id="msg" role="status"></div>
+  <p class="note">Tap + to start a hole at par. Handicap strokes come from each player's last 5 rounds on this course; "net" is your score after those strokes. Pars from the main posted layouts (Stadium long tees, par 56; Pony Express main, par 27).</p>
+</section>
+
+<style>
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0 14px}
+.stat{border:1px solid var(--line);border-radius:12px;padding:10px}
+.stat b{display:block;font:700 30px/1 "Barlow Condensed",sans-serif}
+.stat span{font-size:13px;color:var(--mute)}
+.fig{position:relative;height:220px;margin-bottom:8px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.h2h{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:4px 10px;align-items:center;border:1px solid var(--line);border-radius:12px;padding:10px}
+.h2h b{font:700 34px/1 "Barlow Condensed",sans-serif}
+.h2h .l{font-size:13px;color:var(--mute);text-align:center}
+.h2h .a{text-align:right}
+.hbar{display:grid;grid-template-columns:34px minmax(0,1fr) 56px;gap:8px;align-items:center;font-size:14px;padding:3px 0}
+.track{height:14px;position:relative;background:var(--line);border-radius:7px;overflow:hidden}
+.track i{position:absolute;top:0;bottom:0}
+.ms{list-style:none;padding:0;margin:0}
+.ms li{padding:6px 0;border-top:1px solid var(--line);font-size:15px;display:flex;gap:10px}
+.ms li span{color:var(--mute);font-size:13px;white-space:nowrap;padding-top:2px}
+.rounds{list-style:none;padding:0;margin:0}
+.rounds li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.rounds small{display:block;color:var(--mute);font-size:13px}
+.rounds .ps{font-size:15px}
+.rounds button{min-height:36px;padding:0 10px;font-size:13px}
+.empty{color:var(--mute);font-size:15px;padding:8px 0}
+h3{font-size:15px;margin:18px 0 6px}
+</style>
+<section class="panel" aria-labelledby="histh">
+  <h2 id="histh">History</h2>
+  <div class="row"><select id="pa" aria-label="Player"></select><span>vs</span><select id="pb" aria-label="Opponent"></select></div>
+  <div class="stats">
+    <div class="stat"><b id="sN" class="num">0</b><span>rounds</span></div>
+    <div class="stat"><b id="sBest" class="num">–</b><span>best</span></div>
+    <div class="stat"><b id="sAvg" class="num">–</b><span>last 5 avg</span></div>
+  </div>
+  <div class="fig"><svg id="chart" role="img" aria-label="Score versus par over time for both players"></svg></div>
+  <h3>Head-to-head on this course</h3>
+  <div id="h2h"></div>
+  <h3>Milestones</h3>
+  <ul class="ms" id="ms"></ul>
+  <h3 id="hbh">Where strokes go (avg vs par)</h3>
+  <div id="hbars"></div>
+  <h3>Rounds</h3>
+  <ul class="rounds" id="list"></ul>
+  <div class="row" style="margin-top:12px"><button id="csv">Copy as CSV</button><button id="backup">Download backup</button><button id="restoreb">Restore backup</button><input type="file" id="restore" accept=".json,application/json" hidden></div>
+  <p class="note" id="store">Connecting storage…</p>
+</section>
+</main>
+<style>
+footer{text-align:center;color:var(--mute);font-size:14px;padding:0 16px 32px}
+footer a{color:var(--jun);font-weight:600}
+.tip{display:inline-block;margin-top:6px;color:var(--acc);font-weight:600}
+</style>
+<footer>
+  Free, private and ad-free. Your scores stay on your phone.<br>
+  Made by <a href="https://danalytics.tech">Danalytics</a><span id="donate-wrap" hidden> · <a id="donate" target="_blank" rel="noopener">Buy me a coffee ☕</a></span>
+</footer>
+
+<script>
+{
+// DONATION LINK: paste your Ko-fi, Buy Me a Coffee or GitHub Sponsors link here.
+// While it's empty, the app shows no donation ask at all.
+const DONATE_URL="";
+const COURSES={
+  stadium:{name:"Stadium Course (18)",par:[3,4,3,3,3,3,3,3,3,4,3,3,3,3,3,3,3,3],ft:[251,564,171,306,271,287,411,267,288,512,294,191,238,224,243,371,216,314]},
+  pony:{name:"Pony Express (9)",par:[3,3,3,3,3,3,3,3,3],ft:[150,114,182,134,85,163,271,179,134]}
+};
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const today=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`};
+const fmt=r=>{r=Math.round(r*10)/10;return r===0?"E":(r>0?"+"+r:String(r))};
+const cls=r=>r<0?"under":r>0?"over":"";
+const sum=a=>a.reduce((x,y)=>x+y,0);
+const ls={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
+const parOf=k=>sum(COURSES[k].par);
+
+const blank=(course,players)=>({course,date:today(),notes:"",players:players.map(p=>({name:p.name,scores:[]}))});
+let draft=ls.get("cr-draft2",null)||blank("stadium",[{name:"Dan"},{name:"Amy"}]);
+let rounds=[],coll=null;
+
+// Older single-player rounds become one-player rounds
+const norm=r=>r&&(r.players?r:r.scores?{...r,players:[{name:"Dan",scores:r.scores}]}:null);
+const chrono=rs=>rs.slice().sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:a.saved-b.saved);
+const relOf=(r,p)=>sum(p.scores)-parOf(r.course);
+
+function avgBefore(name,course,beforeIdx,list){ // mean of last 5 rounds before a point in time
+  const rs=list.slice(0,beforeIdx).filter(r=>r.course===course).map(r=>{const p=r.players.find(q=>q.name===name);return p?relOf(r,p):null}).filter(v=>v!==null).slice(-5);
+  return rs.length?sum(rs)/rs.length:null;
+}
+function strokes(names,course,idx,list){
+  const av=names.map(n=>avgBefore(n,course,idx,list));
+  const known=av.filter(v=>v!==null);if(known.length<2)return names.map(()=>0);
+  const base=Math.min(...known);return av.map(v=>v===null?0:Math.round(v-base));
+}
+
+$("course").innerHTML=Object.entries(COURSES).map(([k,c])=>`<option value="${k}">${c.name}</option>`).join("");
+function saveDraft(){ls.set("cr-draft2",draft)}
+
+function renderCard(){
+  const c=COURSES[draft.course],n=draft.players.length;
+  $("course").value=draft.course;$("date").value=draft.date;$("notes").value=draft.notes||"";
+  $("addp").hidden=n>=4;
+  for(const p of draft.players)if(p.scores.length!==c.par.length)p.scores=c.par.map((_,i)=>p.scores[i]||0);
+  const all=chrono(rounds),st=strokes(draft.players.map(p=>p.name),draft.course,all.length,all);
+  $("board").innerHTML=draft.players.map((p,j)=>{
+    const pl=p.scores.map((s,i)=>[s,c.par[i]]).filter(x=>x[0]);
+    const rel=sum(pl.map(x=>x[0]))-sum(pl.map(x=>x[1]));
+    return `<div class="chip"><div class="nm"><input data-name="${j}" value="${esc(p.name)}" aria-label="Player ${j+1} name">${n>1?`<button class="x" data-rm="${j}" aria-label="Remove ${esc(p.name)}">×</button>`:""}</div>
+    <div class="rel num ${cls(rel)}">${pl.length?fmt(rel):"E"}</div>
+    <small>${pl.length?`${sum(pl.map(x=>x[0]))} thru ${pl.length}`:"Not started"}${st[j]?` · gets ${st[j]} · net ${fmt(rel-st[j])}`:""}</small></div>`}).join("");
+  $("holes").className="holes"+(n>2?" many":"");$("holes").style.setProperty("--n",n);
+  $("holes").innerHTML=c.par.map((par,i)=>`<li class="hole"><span><span class="n num">${i+1}</span><span class="meta">Par ${par} · ${c.ft[i]}′</span></span>`+
+    draft.players.map((p,j)=>{const s=p.scores[i],d=s-par;
+      const k=!s?"z":s===1||d<=-2?"e":d===-1?"b":d===1?"o":d>=2?"d":"";
+      return `<span class="step"><button data-h="${i}" data-p="${j}" data-d="-1" aria-label="${esc(p.name)} hole ${i+1} minus">−</button><span class="s num ${k}">${s||"–"}</span><button data-h="${i}" data-p="${j}" data-d="1" aria-label="${esc(p.name)} hole ${i+1} plus">+</button></span>`}).join("")+`</li>`).join("");
+}
+$("holes").addEventListener("click",e=>{
+  const b=e.target.closest("button[data-h]");if(!b)return;
+  const i=+b.dataset.h,p=draft.players[+b.dataset.p],d=+b.dataset.d,par=COURSES[draft.course].par[i];
+  let s=p.scores[i];s=!s?(d>0?par:0):Math.max(0,s+d);p.scores[i]=s;saveDraft();renderCard();
+});
+$("board").addEventListener("input",e=>{const j=e.target.dataset.name;if(j===undefined)return;draft.players[+j].name=e.target.value.trim()||("Player "+(+j+1));saveDraft()});
+$("board").addEventListener("change",()=>renderCard());
+$("board").addEventListener("click",e=>{const b=e.target.closest("button[data-rm]");if(!b)return;draft.players.splice(+b.dataset.rm,1);saveDraft();renderCard()});
+$("addp").onclick=()=>{if(draft.players.length<4){draft.players.push({name:"Player "+(draft.players.length+1),scores:[]});saveDraft();renderCard()}};
+$("course").onchange=e=>{draft.course=e.target.value;draft.players.forEach(p=>p.scores=[]);saveDraft();renderCard();renderHist()};
+$("date").onchange=e=>{draft.date=e.target.value||today();saveDraft()};
+$("notes").oninput=e=>{draft.notes=e.target.value;saveDraft()};
+let clearArm=0;
+$("clear").onclick=()=>{
+  if(!clearArm){clearArm=1;$("clear").textContent="Tap again to clear";setTimeout(()=>{clearArm=0;$("clear").textContent="Clear card"},3000);return}
+  clearArm=0;$("clear").textContent="Clear card";draft=blank(draft.course,draft.players);saveDraft();renderCard();
+};
+$("save").onclick=()=>{
+  if(draft.players.some(p=>p.scores.some(s=>!s))){$("msg").textContent="Score every hole for every player before saving.";return}
+  const r={id:"r"+Date.now(),course:draft.course,date:draft.date,notes:draft.notes||"",saved:Date.now(),players:draft.players.map(p=>({name:p.name,scores:[...p.scores]}))};
+  const before=new Set(milestones(rounds).map(m=>m.key));
+  rounds.push(r);persist(r);
+  const fresh=milestones(rounds).filter(m=>!before.has(m.key)&&m.id===r.id);
+  const line=r.players.map(p=>`${p.name} ${sum(p.scores)} (${fmt(relOf(r,p))})`).join(", ");
+  $("msg").textContent=`Saved: ${line}.`+(fresh.length?" 🏅 "+fresh.map(m=>`${m.name}: ${m.text}`).join(" · "):"");
+  draft=blank(draft.course,draft.players);saveDraft();renderCard();renderHist();
+  // Gentle ask: only after a saved round, and only every 3rd round
+  if(DONATE_URL&&rounds.length%3===0)$("msg").insertAdjacentHTML("beforeend",`<br><a class="tip" href="${esc(DONATE_URL)}" target="_blank" rel="noopener">Enjoying the app? Buy me a coffee ☕</a>`);
+};
+async function persist(r,del){
+  if(coll){try{del?await coll.doc(r.id).delete():await coll.doc(r.id).set(r);return}catch{$("store").textContent="Couldn't reach cloud storage; saved on this device."}}
+  ls.set("cr-rounds2",rounds);
+}
+
+function milestones(list){
+  const out=[],best={},birdie={},seen={};
+  for(const r of chrono(list)){const c=COURSES[r.course];if(!c)continue;
+    for(const p of r.players){const k=p.name+"|"+r.course,rel=relOf(r,p);
+      const add=(t,key)=>out.push({id:r.id,date:r.date,name:p.name,text:t,key:k+"|"+key});
+      if(!seen[k]){seen[k]=1;add(`First round on ${c.name.replace(/ \(\d+\)/,"")}`,"first")}
+      else if(rel<best[k])add(`Personal best: ${fmt(rel)}`,"pb"+r.id);
+      best[k]=Math.min(best[k]??99,rel);
+      p.scores.forEach((s,i)=>{
+        if(s===1)add(`ACE on #${i+1}!`,"ace"+r.id+i);
+        else if(s<c.par[i]&&!birdie[k+i]){birdie[k+i]=1;add(`First birdie on #${i+1}`,"bird"+i)}
+      });
+    }
+  }
+  return out;
+}
+
+function names(){const s=new Set();for(const r of rounds)for(const p of r.players)s.add(p.name);for(const p of draft.players)s.add(p.name);return [...s]}
+function renderHist(){
+  const k=draft.course,c=COURSES[k],ns=names();
+  const keepA=$("pa").value||draft.players[0]?.name,keepB=$("pb").value||draft.players[1]?.name||ns.find(x=>x!==keepA);
+  $("pa").innerHTML=ns.map(x=>`<option>${esc(x)}</option>`).join("");$("pb").innerHTML=ns.map(x=>`<option>${esc(x)}</option>`).join("");
+  if(ns.includes(keepA))$("pa").value=keepA;if(ns.includes(keepB))$("pb").value=keepB;
+  const A=$("pa").value,B=$("pb").value;
+  const all=chrono(rounds),cr=all.filter(r=>r.course===k);
+  const series=nm=>cr.filter(r=>r.players.some(p=>p.name===nm)).map(r=>{const p=r.players.find(q=>q.name===nm);return{r,p,rel:relOf(r,p)}});
+  const sa=series(A);
+  $("sN").textContent=sa.length;$("sBest").textContent=sa.length?fmt(Math.min(...sa.map(x=>x.rel))):"–";
+  const l5=sa.slice(-5);$("sAvg").textContent=l5.length?fmt(sum(l5.map(x=>x.rel))/l5.length):"–";
+  drawChart([{nm:A,pts:sa,col:"var(--acc)"},...(B&&B!==A?[{nm:B,pts:series(B),col:"var(--jun)"}]:[])]);
+
+  // Head-to-head: gross, net (handicap from rounds before each one) and holes won
+  const both=cr.filter(r=>r.players.some(p=>p.name===A)&&r.players.some(p=>p.name===B));
+  if(!B||A===B||!both.length)$("h2h").innerHTML=`<div class="empty">Save a round with both players to start the rivalry.</div>`;
+  else{let g=[0,0,0],nt=[0,0,0],h=[0,0];
+    for(const r of both){const pa=r.players.find(p=>p.name===A),pb=r.players.find(p=>p.name===B),ga=sum(pa.scores),gb=sum(pb.scores);
+      const st=strokes([A,B],k,all.indexOf(r),all);
+      g[ga<gb?0:ga>gb?1:2]++;const na=ga-st[0],nb=gb-st[1];nt[na<nb?0:na>nb?1:2]++;
+      pa.scores.forEach((s,i)=>{if(s<pb.scores[i])h[0]++;else if(s>pb.scores[i])h[1]++});}
+    const line=(lab,a,b,t)=>`<b class="num a">${a}</b><span class="l">${lab}${t?`<br>${t} tied`:""}</span><b class="num">${b}</b>`;
+    $("h2h").innerHTML=`<div class="h2h"><span class="a">${esc(A)}</span><span></span><span>${esc(B)}</span>${line("Rounds won",g[0],g[1],g[2])}${line("Net (handicap)",nt[0],nt[1],nt[2])}${line("Holes won",h[0],h[1],0)}</div>`;}
+
+  const ms=milestones(rounds).filter(m=>m.name===A).reverse().slice(0,10);
+  $("ms").innerHTML=ms.length?ms.map(m=>`<li><span>${esc(m.date.slice(5))}</span>${esc(m.text)}</li>`).join(""):`<li class="empty">Milestones show up as you play.</li>`;
+
+  $("hbh").textContent=`Where ${A||"you"} gains and loses strokes (avg vs par)`;
+  $("hbars").innerHTML=sa.length?c.par.map((par,i)=>{
+    const a=sum(sa.map(x=>x.p.scores[i]))/sa.length-par,w=Math.min(50,Math.abs(a)*25);
+    return `<div class="hbar"><span class="num">#${i+1}</span><span class="track"><i style="left:${a>=0?50:50-w}%;width:${w}%;background:${a>0?"var(--bad)":"var(--good)"}"></i></span><span class="num ${cls(Math.round(a*10))}" style="text-align:right">${a>0?"+":""}${a.toFixed(2)}</span></div>`}).join(""):`<div class="empty">Save a round to see the toughest holes.</div>`;
+
+  $("list").innerHTML=cr.length?cr.slice().reverse().map(r=>`<li><span>${esc(r.date)}<span class="ps num">${r.players.map(p=>{const v=relOf(r,p);return ` · ${esc(p.name)} <b class="${cls(v)}">${sum(p.scores)} (${fmt(v)})</b>`}).join("")}</span><small>${esc(r.notes||"")}</small></span><button data-del="${esc(r.id)}">Delete</button></li>`).join(""):`<li class="empty" style="display:block">No rounds on this course yet.</li>`;
+}
+$("pa").onchange=renderHist;$("pb").onchange=renderHist;
+$("list").addEventListener("click",e=>{
+  const b=e.target.closest("button[data-del]");if(!b)return;
+  if(b.dataset.arm!=="1"){b.dataset.arm="1";b.textContent="Confirm";setTimeout(()=>{if(b.isConnected){b.dataset.arm="";b.textContent="Delete"}},3000);return}
+  const r=rounds.find(x=>x.id===b.dataset.del);if(!r)return;rounds=rounds.filter(x=>x!==r);persist(r,true);renderHist();
+});
+
+const svg=$("chart");let last=[];
+function drawChart(sets){last=sets;
+  const W=svg.clientWidth,H=svg.clientHeight;if(!W)return;
+  const pts=sets.flatMap(s=>s.pts);
+  if(pts.length<2){svg.innerHTML=`<text x="${W/2}" y="${H/2}" text-anchor="middle" fill="currentColor" opacity=".55" font-size="14">Trend lines appear after 2 rounds</text>`;return}
+  const dates=[...new Set(pts.map(x=>x.r.date))].sort(),pad={l:34,r:10,t:22,b:24};
+  const v=pts.map(x=>x.rel);let lo=Math.min(0,...v)-1,hi=Math.max(0,...v)+1;
+  const x=d=>pad.l+(dates.length<2?0.5:dates.indexOf(d)/(dates.length-1))*(W-pad.l-pad.r),y=t=>pad.t+(hi-t)*(H-pad.t-pad.b)/(hi-lo);
+  const step=hi-lo>12?4:hi-lo>6?2:1;let g="";
+  for(let t=Math.ceil(lo/step)*step;t<=hi;t+=step)g+=`<line x1="${pad.l}" x2="${W-pad.r}" y1="${y(t)}" y2="${y(t)}" stroke="currentColor" opacity="${t===0?.45:.12}"/><text x="${pad.l-6}" y="${y(t)+4}" text-anchor="end" font-size="12" fill="currentColor" opacity=".6">${fmt(t)}</text>`;
+  sets.forEach((s,si)=>{if(!s.pts.length)return;
+    const ma=s.pts.map((_,i)=>{const w=s.pts.slice(Math.max(0,i-4),i+1);return sum(w.map(q=>q.rel))/w.length});
+    g+=`<path d="${ma.map((t,i)=>(i?"L":"M")+x(s.pts[i].r.date).toFixed(1)+","+y(t).toFixed(1)).join("")}" fill="none" stroke="${s.col}" stroke-width="3"/>`+
+      s.pts.map(q=>`<circle cx="${x(q.r.date)}" cy="${y(q.rel)}" r="3.5" fill="${s.col}" opacity=".55"><title>${esc(s.nm)} ${esc(q.r.date)}: ${fmt(q.rel)}</title></circle>`).join("")+
+      `<text x="${si?W-pad.r:pad.l}" y="14" text-anchor="${si?"end":"start"}" font-size="12" font-weight="600" fill="${s.col}">${esc(s.nm)} (5-round avg)</text>`});
+  const lb=W<520?[0,dates.length-1]:[0,Math.floor((dates.length-1)/2),dates.length-1];
+  g+=[...new Set(lb)].map(i=>`<text x="${x(dates[i])}" y="${H-6}" text-anchor="${i===0?"start":i===dates.length-1?"end":"middle"}" font-size="12" fill="currentColor" opacity=".6">${esc(dates[i].slice(5))}</text>`).join("");
+  svg.innerHTML=g;
+}
+const ro=new ResizeObserver(()=>drawChart(last));ro.observe(svg);
+
+$("csv").onclick=async()=>{
+  const head="date,course,player,total,vs_par,"+Array.from({length:18},(_,i)=>"h"+(i+1)).join(",")+",notes";
+  const q=s=>'"'+String(s).replace(/"/g,'""')+'"';
+  const rows=chrono(rounds).flatMap(r=>r.players.map(p=>[r.date,r.course,q(p.name),sum(p.scores),relOf(r,p),...Array.from({length:18},(_,i)=>p.scores[i]??""),q(r.notes||"")].join(",")));
+  try{await navigator.clipboard.writeText([head,...rows].join("\n"));$("msg").textContent="CSV copied (one row per player per round): paste into Excel, Sheets or R."}catch{$("msg").textContent="Copy was blocked by the browser."}
+};
+
+// Merge rounds from the old storage key once, drop duplicates, then clear the old key
+{const seen=new Set();rounds=[...ls.get("cr-rounds2",[]),...ls.get("cr-rounds",[])].map(norm).filter(Boolean).map((r,i)=>r.id?r:{...r,id:"r"+(r.saved||0)+"-"+i}).filter(r=>{const k=r.id;if(seen.has(k))return false;seen.add(k);return true});
+ if(localStorage.getItem("cr-rounds")!==null){ls.set("cr-rounds2",rounds);localStorage.removeItem("cr-rounds")}}
+// Backup: download every round as a JSON file. Restore: merge a backup file back in (same id = same round)
+$("backup").onclick=()=>{
+  const blob=new Blob([JSON.stringify({app:"chain-gang",version:1,exported:new Date().toISOString(),rounds},null,2)],{type:"application/json"});
+  const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=`disc-golf-backup-${today()}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  $("msg").textContent=`Backup of ${rounds.length} rounds downloaded. Keep it in Google Drive or email it to yourself.`;
+};
+$("restoreb").onclick=()=>$("restore").click();
+$("restore").onchange=async e=>{
+  const f=e.target.files[0];e.target.value="";if(!f)return;
+  try{const data=JSON.parse(await f.text()),list=(Array.isArray(data)?data:data.rounds||[]).map(norm).filter(r=>r&&r.id&&COURSES[r.course]);
+    const fresh=list.filter(r=>!rounds.some(x=>x.id===r.id));
+    rounds.push(...fresh);if(coll)fresh.forEach(r=>persist(r));else ls.set("cr-rounds2",rounds);
+    $("msg").textContent=`Restored ${fresh.length} rounds (${list.length-fresh.length} were already here).`;renderCard();renderHist();
+  }catch{$("msg").textContent="That file isn't a scorecard backup."}
+};
+
+if(DONATE_URL){$("donate").href=DONATE_URL;$("donate-wrap").hidden=false}
+renderCard();renderHist();
+$("store").textContent="Saving on this device. Download a backup now and then.";
+// Ask the browser not to clear our saved rounds when the phone runs low on space
+if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
+// The service worker keeps a copy of the app so it opens with no signal
+if("serviceWorker" in navigator&&location.protocol.startsWith("http"))navigator.serviceWorker.register("sw.js").catch(()=>{});
+(async()=>{
+  try{
+    if(!window.claude||!claude.use)return;
+    const db=await claude.use("db"),user=await claude.use("user");
+    if(!db||!user)return;
+    const id=await user.id();coll=db.collection("data/users/"+id+"/rounds");
+    const local=rounds.slice();
+    coll.onSnapshot(snap=>{
+      const docs=(snap&&(snap.docs||snap))||[];
+      rounds=Array.from(docs).map(d=>typeof d.data==="function"?d.data():d).map(norm).filter(Boolean);
+      for(const r of local)if(!rounds.some(x=>x.id===r.id)){rounds.push(r);coll.doc(r.id).set(r).catch(()=>{})}
+      local.length=0;ls.set("cr-rounds2",[]);ls.set("cr-rounds",[]);
+      $("store").textContent="Rounds sync to your Claude account, private to you, on any device.";renderCard();renderHist();
+    },()=>{$("store").textContent="Cloud sync unavailable; saving on this device."});
+  }catch{$("store").textContent="Cloud sync unavailable; saving on this device."}
+})();
+}
+</script>
+</body>
+</html>

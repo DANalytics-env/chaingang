@@ -1,0 +1,18 @@
+# Netlify reads this file when it deploys. No build step: it serves the files as they are.
+[build]
+  publish = "."
+
+# Always re-check the service worker and page so updates reach phones quickly
+[[headers]]
+  for = "/sw.js"
+  [headers.values]
+    Cache-Control = "no-cache"
+[[headers]]
+  for = "/index.html"
+  [headers.values]
+    Cache-Control = "no-cache"
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
