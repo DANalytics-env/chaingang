@@ -479,6 +479,7 @@ $("save").onclick=()=>{
   renderCard();renderHist();
   safetyCopy();driveAuto();
   try{openRecap(r)}catch(err){oops(err,"The round is saved, but the recap hit a problem")}
+  renderInstall(); // a first saved round is the moment to offer the home screen icon
   resumeChallenge(true); // a challenge that was waiting for this round to finish goes on the fresh card
   // Gentle backup reminder once there are 5 rounds that aren't in a backup yet
   const since=rounds.length-ls.get("cg-backup-at",0);
@@ -1619,6 +1620,39 @@ $("appcopy").onclick=async()=>{try{await navigator.clipboard.writeText(APP_URL);
 $("apppic").onclick=async()=>{$("appmsg").textContent="Making the picture…";
   try{const how=await giveFile(await appImage(),"chain-gang-try-it.png","Try Chain Gang");$("appmsg").textContent=how?"✓ Picture "+how+".":""}catch(err){$("appmsg").textContent="";oops(err,"Could not make the picture")}};
 $("sharefoot").onclick=e=>{e.preventDefault();openShareApp()};
+// ---------- Install Chain Gang: once a round is saved, offer to put the app on the home screen ----------
+// Chrome, Edge and Samsung Internet hand the page a "beforeinstallprompt" event when the app can be installed.
+// We keep that event and open the browser's own install window when the player taps our button.
+// iPhones and iPads have no such event, so there we show the three taps instead. Nothing is sent anywhere.
+// Remembered on this phone in "cg-install": "no" = the player said not now, "done" = installed.
+let installEvt=null,installAsk=false;
+const UA=navigator.userAgent,isIOS=/iPad|iPhone|iPod/.test(UA)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1),
+  isMacSafari=!isIOS&&/Macintosh/.test(UA)&&/Safari\//.test(UA)&&!/Chrome|Chromium|Edg\//.test(UA);
+const installedNow=()=>matchMedia("(display-mode: standalone)").matches||navigator.standalone===true; // opened from its own icon
+const SHARE_ICON=`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="a square with an arrow pointing up"><path d="M12 15V3M8 7l4-4 4 4M7 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-2"/></svg>`;
+function installWay(){ // how this browser can install the app; "" = it cannot, or it already is
+  if(installedNow())return "";
+  if(installEvt)return "button";
+  if(ls.get("cg-install","")==="done")return "";
+  return isIOS?"ios":isMacSafari?"mac":"";
+}
+function renderInstall(){
+  const way=installWay(),show=!!way&&(installAsk||(rounds.length>0&&ls.get("cg-install","")!=="no")),phone=matchMedia("(pointer:coarse)").matches;
+  $("instfoot").hidden=!way;
+  const why=`<span>It opens full screen like an app and works with no signal out on the course. Free, with no app store and no account.</span>`;
+  const html=!show?"":way==="button"?`<b>📲 ${phone?"Put Chain Gang on your home screen":"Install Chain Gang on this computer"}</b>${why}<div class="row"><button type="button" class="primary" data-inst="go">📲 Install Chain Gang</button><button type="button" data-inst="no">Not now</button></div>`
+    :way==="ios"?`<b>📲 Put Chain Gang on your home screen</b>${why}<ol><li>Tap <b>Share</b> ${SHARE_ICON} (in Safari on newer iPhones, tap <b>•••</b> first).</li><li>Scroll down and tap <b>Add to Home Screen</b>.</li><li>Tap <b>Add</b>.</li></ol><small>No Share button? You may be inside another app's browser. Open ${esc(APP_URL.replace(/^https?:\/\/|\/$/g,""))} in Safari first.</small><div class="row"><button type="button" data-inst="no">Got it</button></div>`
+    :`<b>📲 Put Chain Gang in your Dock</b>${why}<ol><li>In Safari's menu bar choose <b>File</b>.</li><li>Choose <b>Add to Dock</b>, then <b>Add</b>.</li></ol><div class="row"><button type="button" data-inst="no">Got it</button></div>`;
+  for(const id of ["inst","instr"]){const el=$(id);el.hidden=!show;if(el._h!==html){el.innerHTML=html;el._h=html}}
+}
+addEventListener("beforeinstallprompt",e=>{e.preventDefault();installEvt=e;renderInstall()}); // preventDefault: we show our own button at a good moment
+addEventListener("appinstalled",()=>{installEvt=null;installAsk=false;ls.set("cg-install","done");renderInstall()});
+document.addEventListener("click",async e=>{const b=e.target.closest("[data-inst]");if(!b)return;
+  if(b.dataset.inst==="go"&&installEvt){const ev=installEvt;installEvt=null; // the event can open the install window only once
+    try{await ev.prompt();const c=await ev.userChoice;ls.set("cg-install",c&&c.outcome==="accepted"?"done":"no")}catch{ls.set("cg-install","no")}}
+  else ls.set("cg-install","no");
+  installAsk=false;renderInstall()});
+$("instfoot").querySelector("a").onclick=e=>{e.preventDefault();ls.set("cg-install","");installAsk=true;renderInstall();showTab("card");$("inst").scrollIntoView({block:"center"})};
 $("cdshare").onclick=openShareApp;
 async function showMyCode(){
   await loadScript("lib/qrcode.js");
@@ -3025,7 +3059,7 @@ if(!ls.get("cg-seen-info",false)){ls.set("cg-seen-info",true);
 // aces already on the card when the app opens were celebrated before
 draft.aced=[...new Set([...(draft.aced||[]),...draft.players.flatMap(p=>p.scores.map((s,i)=>s===1?p.name+"|"+i:null).filter(Boolean))])];
 document.body.dataset.tab=curTab;showTab(curTab);
-renderCard();renderHist();joinFromLink();challengeFromLink().then(()=>resumeChallenge());teeFromLink();courseFromLink();
+renderCard();renderHist();renderInstall();joinFromLink();challengeFromLink().then(()=>resumeChallenge());teeFromLink();courseFromLink();
 // The phone reloaded the page in the middle of a round on the play screen: go straight back to it
 if(ls.get("cg-play","")===(draft.gid||"1")&&!location.hash&&(draft.players.some(p=>p.scores.some(Boolean))||draft.throws.length))openPlay();
 addEventListener("hashchange",()=>{joinFromLink();challengeFromLink();teeFromLink();courseFromLink()}); // a link opened while the app is already open

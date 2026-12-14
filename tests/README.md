@@ -20,6 +20,7 @@ Run them yourself (needs Node 20.11 or newer and Google Chrome):
 | swap | Swapping courses by QR between two phones |
 | share | The "throw Chain Gang to a friend" disc: the code holds only the web address |
 | cheers | Chains rattle for par or better, the birdie stamp, a disc flying into the bag, sound off and reduce motion |
+| install | The "Install Chain Gang" prompt after the first saved round: Chrome button, iPhone steps, Not now, already installed |
 | offline | The service worker: opens with no signal, updates cleanly |
 
 The one package used (`playwright-core`) only drives Chrome for these tests. It is not part of the app and never reaches a player's phone.

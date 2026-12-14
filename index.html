@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="app.css?v=27">
+<link rel="stylesheet" href="app.css?v=28">
 </head>
 <body>
 <header>
@@ -72,6 +72,7 @@
     <button id="pracb">🎯 Putting practice</button>
   </div>
   <div class="msg" id="msg" role="status"></div>
+  <div class="inst" id="inst" hidden></div>
   <p class="note">Tap + to start a hole at par. Handicap strokes come from each player's last 5 rounds on this course; "net" is your score after those strokes. Pars from the main posted layouts (Stadium long tees, par 56; Pony Express main, par 27).</p>
 </section>
 
@@ -395,6 +396,7 @@
 <dialog id="recap" class="recap" aria-labelledby="rch">
   <div class="rtop"><div><div class="dcbrand"><span>Chain</span> <span>Gang</span><small>Round recap</small></div></div><button type="button" id="rcclose" aria-label="Close recap">✕</button></div>
   <div id="rcbody"></div>
+  <div class="inst" id="instr" hidden></div>
   <div class="row rcact"><button type="button" class="primary" id="rcshare">Share recap</button><button type="button" id="rcchal">⚔️ Challenge</button><button type="button" id="rcdone">Done</button></div>
 </dialog>
 <dialog id="play" class="play" aria-label="Play mode">
@@ -566,6 +568,7 @@
 <button type="button" class="toast" id="toast" hidden></button>
 <footer>
   Free, private and ad-free. Your scores stay on your phone.<br>
+  <span id="instfoot" hidden><a href="#">📲 Install Chain Gang on this device</a><br></span>
   <a href="#" id="sharefoot">🥏 Throw Chain Gang to a friend</a><br>
   <a href="#" id="ideafoot">💡 Got an idea? Help build Chain Gang</a><br>
   <span id="donate-wrap" hidden><a id="donate" target="_blank" rel="noopener">Buy me a coffee ☕</a><br></span>
@@ -573,6 +576,6 @@
 </footer>
 
 <!-- The number after ?v= must match VERSION in sw.js. It makes phones fetch the new script and style together with the new page. -->
-<script src="app.js?v=27"></script>
+<script src="app.js?v=28"></script>
 </body>
 </html>

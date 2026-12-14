@@ -231,6 +231,14 @@ dialog.appd{max-width:440px;overflow-x:hidden}
 @keyframes discin{from{transform:translateX(-130%) rotate(-300deg);opacity:.2}70%{transform:translateX(4%) rotate(8deg);opacity:1}to{transform:none}}
 dialog.appd[open] .discwrap canvas{animation:discin .7s cubic-bezier(.2,.8,.3,1)}
 @media (prefers-reduced-motion:reduce){dialog.appd[open] .discwrap canvas{animation:none}}
+/* v28 install prompt */
+.inst{margin:10px 0 4px;padding:12px 14px;border-radius:14px;border:1px solid color-mix(in srgb,var(--blue) 35%,var(--line));background:var(--glacier);color:var(--ink);display:grid;gap:6px;font-size:14px;line-height:1.4;text-align:left}
+.inst>b{font:800 15.5px/1.25 Montserrat,system-ui,sans-serif;color:var(--jun)}
+.inst ol{margin:2px 0 0;padding-left:22px;display:grid;gap:4px}
+.inst small{color:var(--mute);font-size:12.5px}
+.inst .row{margin-top:4px}
+.inst svg{width:18px;height:18px;vertical-align:-4px}
+.recap .inst{margin:10px 14px 0}
 /* v27 small cheers. All three are CSS animations, so the reduced-motion rule near the top switches them off. */
 .stamp{position:fixed;left:50%;z-index:400;pointer-events:none;translate:-50% -50%;rotate:-9deg;padding:7px 20px 8px;border:4px double #a86b00;border-radius:12px;background:color-mix(in srgb,var(--gold1) 90%,transparent);color:#3d2a00;text-align:center;white-space:nowrap;box-shadow:0 6px 18px rgba(0,0,0,.3);animation:stampin 1.7s cubic-bezier(.2,.9,.3,1) both}
 .stamp b{display:block;font:900 30px/1 Montserrat,system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase}
