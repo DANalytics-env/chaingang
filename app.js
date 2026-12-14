@@ -956,7 +956,7 @@ function addThrow(o){
   // a made throw finishes the hole: fill in the score from the throws (tap − or + to fix it)
   autoScore(pl,h);
   if(t.made)$("msg").textContent=`${pl.name}: ${pl.scores[h]} on #${h+1}, counted from your throws.`;
-  saveDraft();renderCard();
+  saveDraft();renderCard();if(t.made)cheerSoon(draft.players.indexOf(pl),h,350);
   if(!was&&holeDone(h)&&!(t.made&&pl.scores[h]===1))startAuto(); // not after an ace: let the party play
   return t;
 }
@@ -995,7 +995,7 @@ function bump(j,i,d){
   const p=draft.players[j],par=hp(i).par;let s=p.scores[i];
   const was=holeDone(i);
   if(!s){if(d<0)return;const n=myThrows(i,p.name).length+penOf(p.name,i);s=Math.max(par,n?n+1:0)}else s=Math.max(0,s+d);
-  p.scores[i]=s;stamp(p.name,i);saveDraft();renderCard();
+  p.scores[i]=s;stamp(p.name,i);saveDraft();renderCard();cheerSoon(j,i);
   if(!was&&holeDone(i))startAuto();
 }
 function putt(made,circle){
@@ -1881,6 +1881,7 @@ function renderMore(){
     ${row("map","🗺 Hole map","Show the map with your position and throws")}
     ${row("auto","⏭ Auto next hole","Move on 5 seconds after everyone has a score")}
     ${row("voice","🔊 Say the hole","Speaks the hole, par and distance when you arrive")}
+    <button type="button" data-snd aria-pressed="${ls.get("cg-sound",true)!==false}"><span>⛓ Chain sounds<small>A rattle for par or better, the full crash for an ace</small></span><i>${ls.get("cg-sound",true)!==false?"On":"Off"}</i></button>
     ${row("left","🫲 Left-handed","Score buttons and Next on the left")}
     ${row("lg","🔎 Larger text","Easier to read in bright sun")}
   </div><div class="act"><button type="button" id="pmclose">Done</button></div></div>`;
@@ -1895,6 +1896,7 @@ $("play").addEventListener("click",e=>{
   const sp=t.closest("[data-spot]");if(sp){markSpot(sp.dataset.spot,sp);return}
   if(t.closest("[data-skiptee]")){draft.skipTee={...(draft.skipTee||{}),[sel]:1};saveDraft();renderPlay();return}
   const op=t.closest("[data-opt]");if(op){const k=op.dataset.opt;setPopt(k,!popt()[k]);if(k==="voice"&&popt().voice){spoke=null}renderMore();renderPlay();return}
+  if(t.closest("[data-snd]")){const on=ls.get("cg-sound",true)===false;ls.set("cg-sound",on);renderMore();if(on)chains(9,.4,.3);return}
   if(t.closest("#pmsync")){$("pmores").hidden=true;$("syncb").click();return}
   if(t.closest("#pmclose")||t===$("pmores")){$("pmores").hidden=true;return}
   if(t.closest("#pfback")){closeFinish();return}
@@ -2711,16 +2713,49 @@ function confetti(cv){
   confetti.raf=requestAnimationFrame(step);
 }
 // The chains: made on the spot by the phone's sound chip (no audio file). A thunk, then dozens of tiny metal pings.
-function chains(){
-  if(ls.get("cg-sound",true)===false)return;
+// n = how many pings, dur = seconds they are spread over, vol = loudness. Returns true when it played.
+function chains(n=42,dur=1.4,vol=.55){
+  if(ls.get("cg-sound",true)===false)return false;
   try{actx=actx||new (window.AudioContext||window.webkitAudioContext)();const a=actx;if(a.state==="suspended")a.resume();
-    const t0=a.currentTime+.03,out=a.createGain();out.gain.value=.55;out.connect(a.destination);
+    const t0=a.currentTime+.03,out=a.createGain();out.gain.value=vol;out.connect(a.destination);
     const len=a.sampleRate*.22|0,buf=a.createBuffer(1,len,a.sampleRate),d=buf.getChannelData(0);for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/len,3);
     const ns=a.createBufferSource(),hpf=a.createBiquadFilter();hpf.type="highpass";hpf.frequency.value=1500;ns.buffer=buf;ns.connect(hpf).connect(out);ns.start(t0);
-    for(let k=0;k<42;k++){const o=a.createOscillator(),gn=a.createGain(),t=t0+Math.pow(Math.random(),1.7)*1.4,f=2300+Math.random()*4600;
+    for(let k=0;k<n;k++){const o=a.createOscillator(),gn=a.createGain(),t=t0+Math.pow(Math.random(),1.7)*dur,f=2300+Math.random()*4600;
       o.type="triangle";o.frequency.value=f;gn.gain.setValueAtTime(0,t);gn.gain.linearRampToValueAtTime(.05+Math.random()*.05,t+.003);gn.gain.exponentialRampToValueAtTime(.0004,t+.1+Math.random()*.35);
       o.connect(gn).connect(out);o.start(t);o.stop(t+.6)}
-  }catch{}
+    return true;
+  }catch{return false}
+}
+// ---------- Small cheers: chains for par or better, a stamp for a birdie ----------
+// Only a score that someone on this phone just entered is cheered (never scores that arrive by sync or from a backup).
+// We wait a moment first: the + button starts at par, so a player on the way to a bogey passes through par.
+let cheerT=0;const cheerQ=new Map();
+function cheerSoon(j,i,ms=900){if(j<0)return;cheerQ.set(j+"|"+i,[j,i]);clearTimeout(cheerT);cheerT=setTimeout(cheerNow,ms)}
+function cheerNow(){
+  const hits=[];
+  for(const [j,i] of cheerQ.values()){const p=draft.players[j],s=p&&p.scores[i],par=hp(i).par;if(s>1&&s<=par)hits.push({j,i,name:p.name,d:s-par})} // a 1 is an ace: it has its own party
+  cheerQ.clear();if(!hits.length||$("ace").open)return;
+  const best=Math.min(...hits.map(h=>h.d)),calm=matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // par = a short rattle, birdie = a longer one, eagle or better = the full crash
+  const heard=best===0?chains(9,.4,.3):best===-1?chains(20,.8,.42):chains();
+  // sound switched off (or no sound chip): a short buzz instead, on phones that can buzz. Nothing buzzes when the phone asks for less motion.
+  if(!heard&&!calm&&navigator.vibrate)navigator.vibrate(best===0?35:best===-1?[40,50,70]:[60,40,60,40,160]);
+  for(const h of hits){ // the score itself shakes like a chain that was just hit
+    const b=[document.querySelector(`#holes button.plus[data-h="${h.i}"][data-p="${h.j}"]`),h.i===sel?document.querySelector(`#play button.plus[data-pb][data-p="${h.j}"]`):null];
+    for(const x of b){const s=x&&x.previousElementSibling;if(s){s.classList.add("rattle");setTimeout(()=>s.classList.remove("rattle"),650)}}}
+  const top=hits.filter(h=>h.d<0&&h.d===best);
+  if(top.length)showStamp(best,top);
+}
+// The stamp: a gold rubber stamp that thumps down on the hole's row (or on the Play screen), then fades.
+function showStamp(d,hits){
+  const word=d===-1?"Birdie":d===-2?"Eagle":"Albatross",who=[...new Set(hits.map(h=>h.name))],i=hits[0].i;
+  const el=document.createElement("div");el.className="stamp";el.setAttribute("role","status");
+  el.innerHTML=`<b>${word}!</b><small>${esc(who.join(" & "))} · hole ${i+1}</small>`;
+  const host=$("play").open?$("play"):document.body;let y=innerHeight*.36;
+  if(host===document.body){const b=document.querySelector(`#holes button.plus[data-h="${i}"]`),r=b&&b.closest("li").getBoundingClientRect();if(r&&r.height&&r.bottom>60&&r.top<innerHeight-60)y=r.top+r.height/2}
+  el.style.top=Math.max(70,Math.min(innerHeight-120,y))+"px";
+  document.querySelectorAll(".stamp").forEach(x=>x.remove());host.appendChild(el);
+  setTimeout(()=>el.remove(),1700);
 }
 // phones only allow sound after a tap, so warm up the sound chip on the first tap
 addEventListener("pointerdown",()=>{if(ls.get("cg-sound",true)===false)return;try{actx=actx||new (window.AudioContext||window.webkitAudioContext)();if(actx.state==="suspended")actx.resume()}catch{}},{passive:true});
@@ -2922,8 +2957,32 @@ function renderCaddy(){
   $("cdlist").innerHTML=L.length?`<div class="cdgroup">In the bag (${inBag.length})</div>`+(inBag.sort(ord).map(item).join("")||`<div class="empty">Nothing in the bag.</div>`)+(off.length?`<div class="cdgroup">On the shelf (${off.length})</div>`+off.sort(ord).map(item).join(""):""):`<div class="empty">Your disc library is empty.</div>`;
   const home=ls.get("cg-home","");
   $("cdhome").innerHTML=`<option value="">No home course</option>`+Object.entries(COURSES).map(([k,c])=>`<option value="${esc(k)}"${k===home?" selected":""}>${esc(courseLabel(c))}</option>`).join("");
-  $("cdleft").checked=!!popt().left;
+  $("cdleft").checked=!!popt().left;$("cdsnd").checked=ls.get("cg-sound",true)!==false;
+  // A disc that just joined the bag flies in. Not while a dialog covers the page: then it waits until the dialog closes.
+  if(!document.querySelector("dialog[open]")){
+    const now=new Set(inBag.map(d=>d.id)),old=renderCaddy._bag,fresh=old?[...now].filter(id=>!old.has(id)):[];renderCaddy._bag=now;
+    if(fresh.length&&fresh.length<=6){
+      if(!bagFrom){const r=$("cdbag").getBoundingClientRect();if(r.top<56||r.bottom>innerHeight-64)$("cdbag").scrollIntoView({block:"center"})} // added in the disc editor: bring the bag into view
+      fresh.forEach((id,k)=>flyToBag(id,k))}
+    bagFrom=null}
 }
+let bagFrom=null; // where on the screen the tapped "To bag" disc was
+function flyToBag(id,k=0){
+  const el=[...document.querySelectorAll("#cdbag .slots .dk")].find(x=>x.dataset.dcard===id);if(!el)return;
+  const to=el.getBoundingClientRect(),f=bagFrom;
+  if(to.bottom<0||to.top>innerHeight){ // the bag is scrolled off the screen: throw the disc off the edge toward it
+    if(!f||matchMedia("(prefers-reduced-motion: reduce)").matches)return;
+    const g=document.createElement("div");g.className="bagghost";g.innerHTML=el.innerHTML;
+    g.style.cssText=`left:${f.left}px;top:${f.top}px;width:${f.width}px;height:${f.height}px;--dx:${((to.left+to.width/2-f.left-f.width/2)*.6).toFixed(0)}px;--dy:${(to.bottom<0?-(f.bottom+40):innerHeight-f.top+40).toFixed(0)}px`;
+    document.body.appendChild(g);setTimeout(()=>g.remove(),640);return}
+  // from the row that was tapped, or thrown in from past the right edge of the screen
+  el.style.setProperty("--dx",(f?f.left+f.width/2-(to.left+to.width/2):innerWidth-to.left+40).toFixed(0)+"px");
+  el.style.setProperty("--dy",(f?f.top+f.height/2-(to.top+to.height/2):-90).toFixed(0)+"px");
+  el.style.setProperty("--s",f?(f.width/to.width).toFixed(2):".7");el.style.setProperty("--z",el.style.zIndex||"0");
+  el.style.animationDelay=k*130+"ms";el.classList.add("fly");
+  setTimeout(()=>{el.classList.remove("fly");el.style.animationDelay="";const B=$("cdbag");B.classList.add("thump");setTimeout(()=>B.classList.remove("thump"),340)},760+k*130);
+}
+$("cdsnd").onchange=()=>{ls.set("cg-sound",$("cdsnd").checked);if($("cdsnd").checked)chains(9,.4,.3)};
 $("cdme").onchange=()=>{ls.set("cg-me",$("cdme").value);renderCaddy()};
 $("cddist").oninput=()=>caddyPick(caddyRows);
 $("cdhome").onchange=()=>{ls.set("cg-home",$("cdhome").value);ls.set("cg-home-day","")};
@@ -2934,7 +2993,7 @@ $("cdprac").onclick=()=>{pracWho=caddyMe();openPractice()};
 $("cddata").onclick=openData;
 $("cdbk").onclick=()=>{showTab("stats");$("bk").scrollIntoView({block:"center"})};
 $("caddy").addEventListener("click",e=>{const c=e.target.closest("[data-dcard]"),t=e.target.closest("[data-cdbag]");
-  if(t){const L=discs(),d=L.find(x=>x.id===t.dataset.cdbag);if(d){d.bag=!d.bag;saveDiscs(L);renderThrows()}}
+  if(t){const L=discs(),d=L.find(x=>x.id===t.dataset.cdbag);if(d){d.bag=!d.bag;const k=t.closest(".cdrow").querySelector(".dk");bagFrom=d.bag&&k?k.getBoundingClientRect():null;saveDiscs(L);renderThrows()}}
   else if(c)openCard(c.dataset.dcard)});
 $("discd").addEventListener("close",caddySoon);$("dcard").addEventListener("close",caddySoon);$("pracd").addEventListener("close",caddySoon);
 // Home course: the first time the app opens each day, an empty card starts there

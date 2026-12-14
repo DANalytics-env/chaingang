@@ -231,6 +231,20 @@ dialog.appd{max-width:440px;overflow-x:hidden}
 @keyframes discin{from{transform:translateX(-130%) rotate(-300deg);opacity:.2}70%{transform:translateX(4%) rotate(8deg);opacity:1}to{transform:none}}
 dialog.appd[open] .discwrap canvas{animation:discin .7s cubic-bezier(.2,.8,.3,1)}
 @media (prefers-reduced-motion:reduce){dialog.appd[open] .discwrap canvas{animation:none}}
+/* v27 small cheers. All three are CSS animations, so the reduced-motion rule near the top switches them off. */
+.stamp{position:fixed;left:50%;z-index:400;pointer-events:none;translate:-50% -50%;rotate:-9deg;padding:7px 20px 8px;border:4px double #a86b00;border-radius:12px;background:color-mix(in srgb,var(--gold1) 90%,transparent);color:#3d2a00;text-align:center;white-space:nowrap;box-shadow:0 6px 18px rgba(0,0,0,.3);animation:stampin 1.7s cubic-bezier(.2,.9,.3,1) both}
+.stamp b{display:block;font:900 30px/1 Montserrat,system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase}
+.stamp small{display:block;margin-top:4px;font:700 12px/1.2 system-ui,sans-serif}
+@keyframes stampin{0%{transform:scale(2.6);opacity:0}11%{transform:scale(.92);opacity:1}17%{transform:scale(1.05)}23%,82%{transform:scale(1);opacity:1}100%{transform:scale(1);opacity:0}}
+.s.rattle{animation:rattle .55s}
+@keyframes rattle{0%,100%{transform:none}15%{transform:rotate(-9deg) translateX(-1px)}35%{transform:rotate(8deg) translateX(1px)}55%{transform:rotate(-5deg)}75%{transform:rotate(3deg)}}
+.bagview .dk.fly{animation:bagfly .75s cubic-bezier(.3,.7,.3,1) both}
+@keyframes bagfly{0%{transform:translate(var(--dx),var(--dy)) rotate(-540deg) scale(var(--s));z-index:120}68%{z-index:120}70%{transform:translate(0,-56px) rotate(calc(var(--r) - 16deg)) scale(1.05);z-index:var(--z)}100%{transform:rotate(var(--r));z-index:var(--z)}}
+.bagview.thump .front{animation:bagthump .32s}
+@keyframes bagthump{40%{transform:translateY(4px) scaleY(.97)}}
+.bagghost{position:fixed;z-index:400;pointer-events:none;border-radius:50%;filter:drop-shadow(0 3px 4px rgba(0,0,0,.35));animation:bagup .6s cubic-bezier(.45,0,.9,.6) both}
+.bagghost svg{display:block;width:100%;height:100%}
+@keyframes bagup{to{transform:translate(var(--dx),var(--dy)) rotate(-540deg) scale(.8)}}
 .scanbox{display:grid;gap:4px;margin-top:8px}.scanbox[hidden]{display:none}.scanbox video{width:100%;max-height:44vh;border-radius:12px;background:#000;object-fit:cover}.tst.e3{grid-template-columns:repeat(3,minmax(0,1fr))}
 .dstat{display:grid;gap:3px;padding:7px 0;border-top:1px solid var(--line);font-size:14px}
 .dstat .dn small{color:var(--mute);font-size:12px;margin-left:4px}

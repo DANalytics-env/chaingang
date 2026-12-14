@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="app.css?v=26">
+<link rel="stylesheet" href="app.css?v=27">
 </head>
 <body>
 <header>
@@ -130,6 +130,7 @@
   <div class="cdset">
     <label>Home course<select id="cdhome"></select></label>
     <label class="chk"><input type="checkbox" id="cdleft"> Left-handed play screen (score buttons under your left thumb)</label>
+    <label class="chk"><input type="checkbox" id="cdsnd"> Chain sounds (a rattle for par or better, the full crash for an ace)</label>
   </div>
   <p class="note">The first time you open the app each day, an empty card starts on your home course. The name at the top of this page is whose throws the Caddy shows. Everything here stays on this phone.</p>
   <div class="row" style="margin-top:12px"><button id="cdprac">🎯 Putting practice</button><button id="cddata">📊 My data as tables</button><button id="cdbk">💾 Backup</button><button id="cdshare">🥏 Share the app</button></div>
@@ -166,7 +167,7 @@
       <ol>
         <li>Pick a course at the top, or make your own with <b>+ New course…</b></li>
         <li>Add players with <b>+ Player</b> (up to 4) and tap their names to rename them.</li>
-        <li>On each hole, tap <b>+</b> once to start at par, then <b>+</b> or <b>−</b> to adjust. Birdies glow gold.</li>
+        <li>On each hole, tap <b>+</b> once to start at par, then <b>+</b> or <b>−</b> to adjust. Birdies glow gold and get a stamp, and the chains rattle for par or better. Too noisy? Switch Chain sounds off on the Caddy page.</li>
         <li>Tap a hole number to see it on the map: tee, basket, distance and elevation. <b>📍 Distance</b> shows how far you are from the basket.</li>
         <li><b>▶ Play mode</b> is the easy way to play: one hole at a time. The top shows the <b>hole</b> and its <b>par</b>, then how far you are from the basket. Each player has a row with <b>−</b> and <b>+</b> for their score. Below that are the giant <b>Mark throw</b> button and two buttons to <b>mark the tee</b> and <b>mark the basket</b> where you stand. <b>Next hole ▶</b> is at the bottom, and the numbered dots jump to any hole. The screen stays on, and if your phone reloads the page you come back to the same hole.</li>
         <li><b>On the play screen you also get:</b> the hole map with your position (tap ⤢ to enlarge it); a <b>plays like</b> distance that adds about 3 feet for every foot of climb and takes it off going downhill; a <b>GPS light</b> (green is within 20 feet, amber within 50, red is rough); <b>tees 1st / 2nd</b> badges from the last hole's scores; a line with <b>your average and best on this hole</b>; and a 💡 <b>disc suggestion</b> once a disc has three measured throws. <b>☰ More</b> has group sync and the options: hole map, auto next hole, a spoken hole summary, left-handed layout and larger text.</li>
@@ -572,6 +573,6 @@
 </footer>
 
 <!-- The number after ?v= must match VERSION in sw.js. It makes phones fetch the new script and style together with the new page. -->
-<script src="app.js?v=26"></script>
+<script src="app.js?v=27"></script>
 </body>
 </html>
