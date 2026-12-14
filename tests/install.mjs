@@ -36,6 +36,9 @@ if(await A.p.evaluate(()=>!!document.querySelector('dialog[open]')))await A.p.ev
 ok(await A.offer()===true,'Chrome says the app can be installed, and the app holds that offer for later (no browser pop-up yet)');
 ok(!(await A.seen('#inst'))&&!(await A.seen('#instr')),'no install prompt while there is no saved round');
 ok(await A.seen('#instfoot'),'the footer has a quiet "Install Chain Gang on this device" link for anyone looking');
+const ver=await A.p.evaluate(async()=>({foot:document.querySelector('#verfoot').textContent,sw:((await (await fetch('sw.js')).text()).match(/const VERSION = "v(\d+)"/)||[])[1]}));
+console.log('   footer says:',ver.foot,'· sw.js is v'+ver.sw);
+ok(ver.foot==='Version '+ver.sw,'the footer names the version that is running, and it matches sw.js (so a screenshot shows which version a phone has)');
 console.log('SAVING THE FIRST ROUND');
 await A.p.locator('#save').scrollIntoViewIfNeeded();await A.p.click('#save');await A.wait(600);
 ok(await A.p.evaluate(()=>document.querySelector('#recap').open&&JSON.parse(localStorage.getItem('cr-rounds2')).length===1),'the round is saved and the recap opens');
@@ -82,11 +85,12 @@ const I0=await phone({rounds:0,ua:IPHONE});
 if(await I0.p.evaluate(()=>!!document.querySelector('dialog[open]')))await I0.p.evaluate(()=>document.querySelectorAll('dialog[open]').forEach(d=>d.close()));
 ok(!(await I0.seen('#inst')),'an iPhone with no saved round is not asked yet');await I0.ctx.close();
 const IH=await phone({rounds:1,ua:IPHONE,home:'ios'});
-ok(!(await IH.seen('#inst'))&&!(await IH.seen('#instfoot')),'an iPhone that opened the app from its home screen icon is never asked');await IH.ctx.close();
+ok(!(await IH.seen('#inst'))&&!(await IH.seen('#instfoot'))&&/Installed on this device/.test(await IH.text('#verfoot')),'an iPhone that opened the app from its home screen icon is never asked, and its footer says Installed');await IH.ctx.close();
 
 console.log('ALREADY INSTALLED on Chrome or Android');
 const S=await phone({rounds:1,home:'chrome'});await S.offer();await S.wait(100);
 ok(await S.p.evaluate(()=>matchMedia('(display-mode: standalone)').matches)&&!(await S.seen('#inst'))&&!(await S.seen('#instfoot')),'opened from its own icon: no prompt and no footer link');
+ok(/^Version \d+ · ✓ Installed on this device$/.test(await S.text('#verfoot')),'and the footer says so: '+await S.text('#verfoot'));
 await S.ctx.close();
 
 console.log('A BROWSER THAT CANNOT INSTALL (Firefox on a computer)');

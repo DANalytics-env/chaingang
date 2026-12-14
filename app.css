@@ -557,5 +557,6 @@ h3{font-size:15px;margin:18px 0 6px}
 footer{text-align:center;color:var(--mute);font-size:14px;padding:0 16px 32px}
 footer a{color:var(--sky);font-weight:600}
 footer .powered{display:inline-block;margin-top:10px;opacity:.9}
+footer .ver{margin-top:8px;font-size:12.5px}
 @media (prefers-color-scheme:dark){footer .powered img{background:#fff;border-radius:8px;padding:4px 8px}}
 .tip{display:inline-block;margin-top:6px;color:var(--acc);font-weight:600}

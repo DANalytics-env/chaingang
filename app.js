@@ -1636,7 +1636,10 @@ function installWay(){ // how this browser can install the app; "" = it cannot, 
   if(ls.get("cg-install","")==="done")return "";
   return isIOS?"ios":isMacSafari?"mac":"";
 }
+// The version this page is running, read from the number index.html puts on app.js (the same number as VERSION in sw.js).
+const APP_VER=((document.querySelector('script[src*="app.js"]')||{}).src||"").match(/[?&]v=(\d+)/)?.[1]||"";
 function renderInstall(){
+  $("verfoot").textContent=(APP_VER?"Version "+APP_VER:"")+(installedNow()?" · ✓ Installed on this device":"");
   const way=installWay(),show=!!way&&(installAsk||(rounds.length>0&&ls.get("cg-install","")!=="no")),phone=matchMedia("(pointer:coarse)").matches;
   $("instfoot").hidden=!way;
   const why=`<span>It opens full screen like an app and works with no signal out on the course. Free, with no app store and no account.</span>`;
