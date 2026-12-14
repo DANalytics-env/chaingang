@@ -1,9 +1,11 @@
 // Service worker: a small script the browser runs in the background.
 // It saves the app's files on the phone so the scorecard opens with no signal.
-// Change VERSION whenever you deploy a new index.html so phones pick up the update.
-const VERSION = "v24";
+// Change VERSION on every deploy so phones pick up the update, and change the two ?v= numbers in index.html to match.
+const VERSION = "v25";
 const CACHE = "chaingang-" + VERSION;
-const FILES = ["./", "index.html", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png", "fonts/montserrat-latin.woff2", "brand/powered-by-danalytics.svg", "lib/qrcode.js", "lib/jsQR.js"];
+// app.css and app.js carry the version number, exactly as index.html asks for them, so a page and its script always match.
+const V = VERSION.slice(1);
+const FILES = ["./", "index.html", "app.css?v=" + V, "app.js?v=" + V, "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png", "fonts/montserrat-latin.woff2", "brand/powered-by-danalytics.svg", "lib/qrcode.js", "lib/jsQR.js"];
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(async c => {
@@ -34,7 +36,9 @@ self.addEventListener("fetch", e => {
     // On a course the signal is often one weak bar: the network neither answers nor fails, it just hangs.
     // So if it has not answered in 2.5 seconds, open the saved copy. The fresh one is still saved for next time.
     const saved = caches.match("./");
-    const net = fetch(e.request).then(r => { if (r.ok) { const copy = r.clone(); caches.open(CACHE).then(c => c.put("./", copy)); } return r; });
+    // The saved copy is not replaced here. A newer page needs a newer app.js and app.css, and those are saved all together
+    // when the new service worker installs. Saving only the page could leave a phone with a page and no script to match.
+    const net = fetch(e.request).then(r => { if (!r.ok && r.status >= 500) throw new Error("server error"); return r; });
     const slow = new Promise(done => setTimeout(() => saved.then(hit => hit && done(hit)), 2500));
     e.respondWith(Promise.race([net, slow]).catch(() => saved));
     return;

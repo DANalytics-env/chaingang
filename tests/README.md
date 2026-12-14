@@ -1,0 +1,23 @@
+# Chain Gang tests
+
+These tests open the app in a real Chrome and use it like a player: tap scores, mark throws, reload mid-round, lose signal.
+GitHub runs them after every push (see `.github/workflows/test.yml`). A red X on a commit means something a player would notice is broken.
+
+Run them yourself (needs Node 20.11 or newer and Google Chrome):
+
+    cd tests
+    npm ci
+    node run.mjs            # everything, about 3 minutes
+    node run.mjs caddy      # one test
+
+| Test | What it proves |
+| --- | --- |
+| files | Version numbers agree, every offline file exists, no duplicate ids |
+| round | A full two-player round: marks, drives, an ace, save, history, reload mid-hole |
+| caddy | The tab bar and the Caddy page |
+| welcome | The first-run welcome and the folding card top |
+| ghost | Challenge links between two phones |
+| swap | Swapping courses by QR between two phones |
+| offline | The service worker: opens with no signal, updates cleanly |
+
+The one package used (`playwright-core`) only drives Chrome for these tests. It is not part of the app and never reaches a player's phone.

@@ -1,0 +1,8 @@
+{
+  "name": "chaingang-tests",
+  "private": true,
+  "description": "Browser tests for Chain Gang. Used only on a developer's computer and by GitHub after a push. Nothing here ships to players.",
+  "type": "module",
+  "scripts": { "test": "node run.mjs" },
+  "devDependencies": { "playwright-core": "1.66.0" }
+}

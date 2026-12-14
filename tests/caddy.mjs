@@ -1,0 +1,97 @@
+// Bottom tab bar and the Caddy page
+import {chromium} from 'playwright-core';
+import {CHROME} from './env.mjs';
+const URL=process.argv[2];
+const b=await chromium.launch({executablePath:CHROME,args:['--no-sandbox']});
+let fails=0;const ok=(c,m)=>{if(!c){fails++;console.log('  ✗ FAIL',m)}else console.log('  ✓',m)};
+const errs=[];
+async function phone(w=390,h=800){
+  const ctx=await b.newContext({viewport:{width:w,height:h},deviceScaleFactor:2,isMobile:w<700,hasTouch:w<700,serviceWorkers:'block',timezoneId:'America/Los_Angeles'});
+  await ctx.route(u=>!/^http:\/\/localhost/.test(u.href),r=>r.abort());
+  const p=await ctx.newPage();p.on('pageerror',e=>errs.push(e.message+' | '+(e.stack||'').split('\n').slice(1,3).join(' | ')));
+  p.on('console',m=>{if(m.type()==='error'&&!/404|ERR_FAILED|ERR_TUNNEL/.test(m.text()))errs.push('CONSOLE '+m.text())});
+  await p.addInitScript(()=>localStorage.setItem('cg-seen-info','true'));p.setDefaultTimeout(5000);await p.goto(URL);await p.waitForTimeout(400);
+  const tap=async s=>{await p.click(s);await p.waitForTimeout(90)};const vis=s=>p.evaluate(s=>{const e=document.querySelector(s);return !!(e&&e.getClientRects().length)},s);
+  return{ctx,p,tap,vis};
+}
+const seed=p=>p.evaluate(()=>{const par=[3,3,3,3,3,3,3,3,3],R=[];let k=0;
+  const T=[['Buzzz',[228,236,241,246,251,238]],['Destroyer',[300,318,352,371,289,340]],['Leopard',[268,279,290,284]],['Roc',[240,247,252]],['Judge',[]]];
+  for(let n=0;n<2;n++){const th=[];for(const [disc,L] of T)for(const ft of L.filter((_,i)=>i%2===n)){k++;th.push({id:'t'+k,p:'Dan',h:k%9,n:1,kind:'drive',from:[39.19,-119.68],to:[39.1905,-119.6805],ft,acc:8,before:ft+30,left:30,side:disc==='Leopard'?22:(k%5-2)*4,disc,t:1765000000000+k*60000})}
+    th.push({id:'p'+n,p:'Dan',h:1,n:2,kind:'putt',from:[39.19,-119.68],to:[39.19,-119.68],ft:20,before:20,left:0,made:true,circle:'C1',disc:'Judge',t:1765000900000+n});
+    th.push({id:'a'+n,p:'Amy',h:1,n:1,kind:'drive',from:[39.19,-119.68],to:[39.1905,-119.6805],ft:180+n*10,acc:8,disc:'Buzzz',t:1765000950000+n});
+    R.push({id:'s'+n,course:'pony',courseName:'Carson Ridge: Pony Express',par,level:'int',date:'2026-12-0'+(n+1),notes:'',saved:1000+n,players:[{name:'Dan',scores:par.map((v,i)=>v+(i%3===0?1:0))},{name:'Amy',scores:par.map(v=>v+1)}],throws:th})}
+  localStorage.setItem('cr-rounds2',JSON.stringify(R));
+  localStorage.setItem('cg-discs',JSON.stringify([{id:'d1',name:'Buzzz',type:'midrange',brand:'Discraft',weight:177,bag:true,speed:5,glide:4,turn:-1,fade:1},{id:'d2',name:'Destroyer',type:'driver',bag:true,speed:12,glide:5,turn:-1,fade:3},{id:'d3',name:'Leopard',type:'fairway',bag:true,speed:6,glide:5,turn:-2,fade:1},{id:'d4',name:'Judge',type:'putter',bag:true,speed:2,glide:4,turn:0,fade:1},{id:'d5',name:'Roc',type:'midrange',bag:false,speed:4,glide:4,turn:0,fade:3},{id:'d6',name:'Wraith',type:'driver',bag:true,speed:11,glide:5,turn:-1,fade:3}]))});
+
+console.log('TAB BAR on a new phone');
+const A=await phone();
+ok(await A.vis('#tabs')&&await A.vis('#board')&&!(await A.vis('#histh'))&&!(await A.vis('#caddyh')),'opens on the Card page; Stats and Caddy are tucked away');
+ok(await A.p.evaluate(()=>document.querySelector('#tabs [data-tab="card"]').getAttribute('aria-current')==='page'),'Card is marked as the current page');
+await A.tap('#tabs [data-tab="stats"]');ok(await A.vis('#histh')&&!(await A.vis('#board'))&&await A.vis('#backup'),'Stats shows History and the backup box');
+await A.tap('#tabs [data-tab="caddy"]');ok(await A.vis('#caddyh')&&!(await A.vis('#histh')),'Caddy shows the Caddy page');
+ok(/Your bag is empty/.test(await A.p.textContent('#cdbag'))&&/No discs yet/.test(await A.p.textContent('#cdladder')),'empty Caddy explains itself');
+await A.p.screenshot({path:'shots/cd-empty.png',fullPage:true});
+await A.tap('#tabs [data-go="play"]');await A.p.waitForTimeout(300);ok(await A.p.evaluate(()=>document.querySelector('#play').open),'Play opens the play screen from any page');
+await A.tap('#pexit');ok(await A.vis('#caddyh'),'closing Play returns to the page you were on');
+await A.p.reload();await A.p.waitForTimeout(400);ok(await A.vis('#caddyh'),'a reload stays on the same page');
+console.log('ADD A DISC from the Caddy');
+await A.tap('#cdadd');await A.p.fill('#dnew','Buzzz');await A.tap('#dadd');await A.tap('#discd button[value="close"]');await A.p.waitForTimeout(200);
+ok(await A.p.evaluate(()=>document.querySelectorAll('#cdbag .dk').length===1&&/Buzzz/.test(document.querySelector('#cdlist').textContent)),'the new disc shows in the bag picture and the list straight away');
+
+console.log('CADDY with two rounds of throws');
+await seed(A.p);await A.p.reload();await A.p.waitForTimeout(600);
+ok(await A.p.inputValue('#cdme')==='Dan'||await A.p.inputValue('#cdme')==='Amy','a player is picked');
+await A.p.selectOption('#cdme','Dan');await A.p.waitForTimeout(150);
+const tiles=(await A.p.textContent('#cdtiles')).replace(/\s+/g,' ');console.log('   tiles:',tiles);
+ok(/5discs in the bag/.test(tiles)&&/19throws measured/.test(tiles)&&/371′longest, Destroyer/.test(tiles),'tiles: 5 discs in the bag, 19 throws measured, longest 371 ft with the Destroyer');
+ok(await A.p.evaluate(()=>document.querySelector('#cdtiles .stat.win b')!==null),'the longest throw is the only gold number');
+const lad=await A.p.evaluate(()=>[...document.querySelectorAll('#cdladder svg text')].map(t=>t.textContent).join('|'));console.log('   ladder:',lad.slice(0,330));
+ok(/Destroyer.*Leopard.*Roc.*Buzzz/.test(lad.replace(/\d+′[^|]*\|/g,'').replace(/\|/g,' ')),'ladder runs longest to shortest: Destroyer, Leopard, Roc, Buzzz');
+ok(/328′/.test(lad)&&/240′/.test(lad),'ladder shows the averages (Destroyer 328, Buzzz 240)');
+ok(/about 3\d\d′ \(a guess\)/.test(lad),'the Wraith (no throws) gets a labelled guess from its speed number');
+ok(!/Judge.*a guess/.test(lad),'no distance guess for a putter');
+const tips=(await A.p.textContent('#cdtips')).replace(/\s+/g,' ');console.log('   tips:',tips);
+ok(/Most repeatable: Buzzz/.test(tips)&&/Leopard finishes about 22′ right/.test(tips),'tips: the most repeatable disc and the Leopard drift');
+ok(!/Biggest gap/.test(tips)&&!/Roc/.test(tips),'no gap tip when the widest hole in the bag is 48 ft, and a shelf disc (Roc) is left out of the tips');
+await A.p.evaluate(()=>{const r=document.querySelector('#cddist');r.value=285;r.dispatchEvent(new Event('input',{bubbles:true}))});
+let pk=(await A.p.textContent('#cdpick')).replace(/\s+/g,' ');console.log('   from 285:',pk);
+ok(/^Leopard/.test(pk.trim())&&/Averages 280′/.test(pk)&&/circle 1/.test(pk),'from 285 ft the Caddy says Leopard (averages 280)');
+ok(!/Roc/.test(pk),'a disc on the shelf is not suggested');
+await A.p.evaluate(()=>{const r=document.querySelector('#cddist');r.value=30;r.dispatchEvent(new Event('input',{bubbles:true}))});
+ok(/Judge/.test(await A.p.textContent('#cdpick')),'from 30 ft it says putt with the Judge');
+await A.p.evaluate(()=>{const r=document.querySelector('#cddist');r.value=480;r.dispatchEvent(new Event('input',{bubbles:true}))});
+ok(/Plan on two throws/.test(await A.p.textContent('#cdpick')),'from 480 ft it plans two throws');
+await A.p.screenshot({path:'shots/cd-full.png',fullPage:true});
+console.log('ORGANIZE');
+ok(/In the bag \(5\)/.test(await A.p.textContent('#cdlist'))&&/On the shelf \(1\)/.test(await A.p.textContent('#cdlist')),'list is split: in the bag (5), on the shelf (1)');
+await A.tap('#cdlist [data-cdbag="d5"]');
+ok(await A.p.evaluate(()=>JSON.parse(localStorage.getItem('cg-discs')).find(d=>d.id==='d5').bag===true&&document.querySelectorAll('#cdbag .slots .dk').length===6),'To bag moves the Roc into the bag picture');
+ok(/Buzzz and Roc fly about the same distance/.test(await A.p.textContent('#cdtips')),'with the Roc in the bag the Caddy points out the twins (Buzzz and Roc)');
+await A.tap('#cdlist [data-cdbag="d3"]');ok(/In the bag \(5\)/.test(await A.p.textContent('#cdlist')),'To shelf takes the Leopard out');
+{const tp=(await A.p.textContent('#cdtips')).replace(/\s+/g,' ');console.log('   tips now:',tp.slice(0,200));ok(/Biggest gap: nothing in your bag lands between 246′ \(Roc\) and 328′ \(Destroyer\)/.test(tp),'without the Leopard the Caddy finds the gap between the Roc (246) and the Destroyer (328)')}
+await A.tap('#cdlist .nm[data-dcard="d1"]');ok(await A.p.evaluate(()=>document.querySelector('#dcard').open&&/Buzzz/.test(document.querySelector('#dcardh').textContent)),'tapping a disc opens its stat card');
+await A.tap('#dcard button[value="close"]');
+await A.p.selectOption('#cdme','Amy');await A.p.waitForTimeout(150);
+ok(/2throws measured/.test((await A.p.textContent('#cdtiles')).replace(/\s+/g,' '))&&await A.p.evaluate(()=>localStorage.getItem('cg-me')==='"Amy"'),'switching to Amy shows her 2 throws and is remembered');
+ok(await A.p.evaluate(()=>!!document.querySelector('#cdbag image')&&/powered-by-danalytics/.test(document.querySelector('#cdbag image').getAttribute('href'))),'the bag carries the small Powered by DANalytics patch');
+console.log('HOME COURSE');
+await A.p.selectOption('#cdhome','pony');
+await A.p.evaluate(()=>sessionStorage.clear());await A.p.reload();await A.p.waitForTimeout(500);
+ok(await A.vis('#board')&&await A.p.inputValue('#course')==='pony','next start: lands on the Card page, on the home course (Pony Express)');
+await A.p.selectOption('#course','stadium');await A.p.reload();await A.p.waitForTimeout(400);
+ok(await A.p.inputValue('#course')==='stadium','picking another course later the same day sticks');
+console.log('OTHER WAYS IN, AND MESSAGES');
+await A.tap('#tabs [data-tab="stats"]');await A.p.evaluate(()=>document.querySelector('#openbag').scrollIntoView());await A.tap('#openbag');ok(await A.vis('#caddyh'),'the My bag button in Stats goes to the Caddy');
+await A.tap('#cdbk');ok(await A.vis('#backup'),'Backup in the Caddy goes to the backup box');
+await A.tap('#tabs [data-tab="caddy"]');await A.tap('#cddata');ok(await A.p.evaluate(()=>document.querySelector('#datad').open),'My data opens from the Caddy');await A.tap('#datad button[value="close"]');
+await A.p.evaluate(()=>{document.querySelector('#msg').textContent='Hole 2 tee marked.'});await A.p.waitForTimeout(200);
+ok(await A.vis('#toast')&&/Hole 2 tee marked/.test(await A.p.textContent('#toast')),'a card message while on another page shows as a banner');
+await A.tap('#toast');ok(await A.vis('#board'),'tapping the banner goes to the card');
+console.log('WIDE SCREEN');
+const W=await phone(1200,800);
+ok(await W.vis('#board')&&await W.vis('#histh')&&!(await W.vis('#caddyh')),'on a computer the card and stats sit side by side');
+await W.tap('#tabs [data-tab="caddy"]');ok(await W.vis('#board')&&await W.vis('#caddyh')&&!(await W.vis('#histh')),'Caddy takes the place of Stats next to the card');
+await seed(W.p);await W.p.reload();await W.p.waitForTimeout(600);await W.p.screenshot({path:'shots/cd-wide.png'});
+console.log(errs.length?('ERRORS:\n'+errs.join('\n')):'no page errors');
+console.log(fails?`\n${fails} CHECK(S) FAILED`:'\nALL CHECKS PASSED');
+await b.close();process.exit(fails||errs.length?1:0);
