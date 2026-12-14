@@ -1551,6 +1551,75 @@ function drawQR(text,cv=$("qrc")){
   cv.width=cv.height=(n+8)*px;const g=cv.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,cv.width,cv.height);g.fillStyle="#0B416B";
   for(let r=0;r<n;r++)for(let c=0;c<n;c++)if(q.isDark(r,c))g.fillRect((c+4)*px,(r+4)*px,px,px);
 }
+// ---- Share the app itself: "throw" Chain Gang to a friend. The code holds the web address and nothing else. ----
+const APP_NAME=APP_URL.replace(/^https?:\/\/|\/$/g,"");
+// The DANalytics mountain mark, cut out of the "Powered by" lockup that the app already keeps for offline use
+let markPic;
+function markImage(){return markPic||(markPic=(async()=>{try{
+  const t=await (await fetch("brand/powered-by-danalytics.svg")).text(),defs=t.match(/<defs>[\s\S]*?<\/defs>/),m=t.match(/<g transform="translate\(0,1\) scale\(0\.075\)">([\s\S]*?)<\/g><path/);
+  if(!defs||!m)return null;
+  const svg=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="50 20 560 400" width="560" height="400">${defs[0]}${m[1]}</svg>`,im=new Image(),u=URL.createObjectURL(new Blob([svg],{type:"image/svg+xml"}));
+  await new Promise((ok,no)=>{im.onload=ok;im.onerror=no;im.src=u});return im}catch{return null}})())}
+// Letters around a circle. mid = the angle the words are centred on (-90° is the top, 90° the bottom).
+function arcText(g,parts,cx,cy,r,mid,font,gap,bottom){
+  g.save();g.font=font;g.textBaseline="middle";g.textAlign="center";
+  const L=parts.flatMap(([t,col])=>[...t].map(ch=>[ch,col,g.measureText(ch).width+gap])),tot=L.reduce((s,x)=>s+x[2],0)/r,dir=bottom?-1:1;let a=mid-dir*tot/2;
+  for(const [ch,col,w] of L){const h=w/r/2;a+=dir*h;g.save();g.translate(cx+r*Math.cos(a),cy+r*Math.sin(a));g.rotate(a+(bottom?-1:1)*Math.PI/2);g.fillStyle=col;g.fillText(ch,0,0);g.restore();a+=dir*h}
+  g.restore();
+}
+// A white disc with a navy rim, stamped like a real one: CHAIN GANG on top, the code in the flight plate, Powered by DANalytics below
+async function shareDisc(g,cx,cy,R,edge){
+  await loadScript("lib/qrcode.js");try{await document.fonts.load("800 40px Montserrat")}catch{}
+  const mark=await markImage();
+  g.save();
+  if(edge){g.fillStyle=edge;g.beginPath();g.arc(cx,cy,R,0,7);g.fill()} // a bright edge so the disc stands out on a dark page
+  g.fillStyle="#0B416B";g.beginPath();g.arc(cx,cy,edge?R*.978:R,0,7);g.fill();
+  const face=g.createRadialGradient(cx-R*.25,cy-R*.3,R*.1,cx,cy,R*.93);face.addColorStop(0,"#ffffff");face.addColorStop(.8,"#f6f8fa");face.addColorStop(1,"#e3e9ee");
+  g.fillStyle=face;g.beginPath();g.arc(cx,cy,R*.93,0,7);g.fill();
+  g.strokeStyle="rgba(11,65,107,.14)";g.lineWidth=Math.max(1,R*.006);g.beginPath();g.arc(cx,cy,R*.705,0,7);g.stroke();
+  // the code: "M" survives a scuffed print better than "L". Whole pixels per square keep the edges sharp.
+  const q=qrcode(0,"M");q.addData(APP_URL);q.make();const n=q.getModuleCount(),px=Math.max(1,Math.floor(R*.86/n)),s=px*n,x0=Math.round(cx-s/2),y0=Math.round(cy-s/2-R*.02);
+  g.fillStyle="#0B416B";for(let r=0;r<n;r++)for(let c=0;c<n;c++)if(q.isDark(r,c))g.fillRect(x0+c*px,y0+r*px,px,px);
+  arcText(g,[["CHAIN ","#0B416B"],["GANG","#4E7A50"]],cx,cy,R*.795,-Math.PI/2,`800 ${R*.115}px Montserrat, sans-serif`,R*.022,false);
+  arcText(g,[["POWERED BY ","#5b6b78"],["DAN","#0B416B"],["ALYTICS","#4E7A50"]],cx,cy,R*.8,Math.PI/2,`800 ${R*.078}px Montserrat, sans-serif`,R*.016,true);
+  if(mark){const w=R*.2,h=w*400/560;g.drawImage(mark,cx-w/2,y0+s+R*.035,w,h)}
+  // a soft highlight, kept off the code
+  g.globalAlpha=.5;g.fillStyle="#fff";g.beginPath();g.ellipse(cx-R*.5,cy-R*.72,R*.2,R*.05,-.6,0,7);g.fill();
+  g.restore();
+}
+async function openShareApp(){
+  const cv=$("appqr"),g=cv.getContext("2d");g.clearRect(0,0,cv.width,cv.height);await shareDisc(g,cv.width/2,cv.height/2,cv.width/2-4);
+  $("appurl").textContent=APP_NAME;$("appmsg").textContent="";$("appd").showModal();
+}
+// A 1080 x 1350 picture to post in a group chat or pin to the board at a course
+async function appImage(){
+  const W=1080,H=1350,cv=document.createElement("canvas");cv.width=W;cv.height=H;const g=cv.getContext("2d");
+  try{await document.fonts.load("800 60px Montserrat")}catch{}
+  const bg=g.createLinearGradient(0,0,W,H);bg.addColorStop(0,"#0B416B");bg.addColorStop(.6,"#0F4F7C");bg.addColorStop(1,"#1F78B4");g.fillStyle=bg;g.fillRect(0,0,W,H);
+  g.fillStyle="#72AE5A";g.fillRect(0,0,W,14);
+  g.textBaseline="alphabetic";g.textAlign="center";g.font="800 92px Montserrat, sans-serif";const cw=g.measureText("Chain ").width,gw=g.measureText("Gang").width,x0=(W-cw-gw)/2;
+  g.textAlign="left";g.fillStyle="#fff";g.fillText("Chain",x0,130);g.fillStyle="#72AE5A";g.fillText("Gang",x0+cw,130);g.textAlign="center";
+  g.font="500 36px system-ui, sans-serif";g.fillStyle="rgba(255,255,255,.88)";g.fillText("The free disc golf scorecard that measures your throws",W/2,192);
+  // the disc in flight: a few trailing arcs behind it, then the disc itself with a shadow
+  const cx=W/2+18,cy=690,R=400;
+  g.save();g.lineCap="round";for(const [dy,len,al,lw] of [[-230,240,.4,10],[-85,330,.55,14],[70,300,.45,12],[220,210,.32,9]]){g.strokeStyle=`rgba(255,255,255,${al})`;g.lineWidth=lw;g.beginPath();
+    const xe=cx-Math.sqrt(Math.max(0,R*R-dy*dy))-26;g.moveTo(xe-len,cy+dy+34);g.quadraticCurveTo(xe-len*.45,cy+dy-4,xe,cy+dy);g.stroke()}g.restore();
+  g.save();g.shadowColor="rgba(0,0,0,.4)";g.shadowBlur=50;g.shadowOffsetY=20;g.fillStyle="#0B416B";g.beginPath();g.arc(cx,cy,R,0,7);g.fill();g.restore();
+  await shareDisc(g,cx,cy,R,"#72AE5A");
+  g.textAlign="center";g.fillStyle="#fff";g.font="800 60px Montserrat, sans-serif";g.fillText("Catch! Point your camera here",W/2,1196);
+  g.font="600 30px system-ui, sans-serif";g.fillStyle="rgba(255,255,255,.88)";g.fillText("No app store  ·  No account  ·  Works with no signal",W/2,1248);
+  g.font="700 32px Montserrat, sans-serif";g.fillStyle="#fff";g.fillText(APP_NAME,W/2,1310);
+  return new Promise(ok=>cv.toBlob(ok,"image/png"));
+}
+$("appsend").onclick=async()=>{
+  try{if(navigator.share){await navigator.share({title:"Chain Gang",text:"Catch! Chain Gang is a free disc golf scorecard. No app store, no account, and it works with no signal.",url:APP_URL});return}}catch(err){if(err&&err.name==="AbortError")return}
+  $("appcopy").click();
+};
+$("appcopy").onclick=async()=>{try{await navigator.clipboard.writeText(APP_URL);$("appmsg").textContent="✓ Link copied. Paste it into a text or email."}catch{$("appmsg").textContent="Copy this by hand: "+APP_URL}};
+$("apppic").onclick=async()=>{$("appmsg").textContent="Making the picture…";
+  try{const how=await giveFile(await appImage(),"chain-gang-try-it.png","Try Chain Gang");$("appmsg").textContent=how?"✓ Picture "+how+".":""}catch(err){$("appmsg").textContent="";oops(err,"Could not make the picture")}};
+$("sharefoot").onclick=e=>{e.preventDefault();openShareApp()};
+$("cdshare").onclick=openShareApp;
 async function showMyCode(){
   await loadScript("lib/qrcode.js");
   const data=b64u.enc(await zip(JSON.stringify(packCard()))),sid=Math.random().toString(36).slice(2,6);

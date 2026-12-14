@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="app.css?v=25">
+<link rel="stylesheet" href="app.css?v=26">
 </head>
 <body>
 <header>
@@ -132,7 +132,7 @@
     <label class="chk"><input type="checkbox" id="cdleft"> Left-handed play screen (score buttons under your left thumb)</label>
   </div>
   <p class="note">The first time you open the app each day, an empty card starts on your home course. The name at the top of this page is whose throws the Caddy shows. Everything here stays on this phone.</p>
-  <div class="row" style="margin-top:12px"><button id="cdprac">🎯 Putting practice</button><button id="cddata">📊 My data as tables</button><button id="cdbk">💾 Backup</button></div>
+  <div class="row" style="margin-top:12px"><button id="cdprac">🎯 Putting practice</button><button id="cddata">📊 My data as tables</button><button id="cdbk">💾 Backup</button><button id="cdshare">🥏 Share the app</button></div>
 </section>
 </main>
 
@@ -331,6 +331,18 @@
       <div class="row" style="margin-top:8px"><button type="button" class="primary" id="swtake" hidden style="flex:1;min-height:48px"></button><button type="button" id="swagain" hidden>Scan again</button></div>
     </div>
     <div class="row" style="margin-top:10px"><button value="close">Done</button></div>
+  </form>
+</dialog>
+<dialog id="appd" class="appd" aria-labelledby="appdh">
+  <form method="dialog">
+    <h2 id="appdh">🥏 Throw Chain Gang to a friend</h2>
+    <p class="note" style="margin-top:0">They point their phone camera at the disc and Chain Gang opens, ready to play. No app store and no account. The code holds only the web address: none of your rounds, scores or names.</p>
+    <div class="discwrap"><canvas id="appqr" width="900" height="900" role="img" aria-label="A disc with a QR code that opens Chain Gang"></canvas></div>
+    <div class="appurl" id="appurl"></div>
+    <div class="row" style="margin-top:12px"><button type="button" class="primary" id="appsend" style="flex:1">📤 Send the link</button><button type="button" id="appcopy">📋 Copy</button></div>
+    <div class="row" style="margin-top:8px"><button type="button" id="apppic" style="flex:1">🖼 Save as a picture to post or print</button></div>
+    <p class="note" id="appmsg" role="status" style="min-height:20px"></p>
+    <button value="close">Close</button>
   </form>
 </dialog>
 <dialog id="first" class="first" aria-labelledby="firsth">
@@ -553,12 +565,13 @@
 <button type="button" class="toast" id="toast" hidden></button>
 <footer>
   Free, private and ad-free. Your scores stay on your phone.<br>
+  <a href="#" id="sharefoot">🥏 Throw Chain Gang to a friend</a><br>
   <a href="#" id="ideafoot">💡 Got an idea? Help build Chain Gang</a><br>
   <span id="donate-wrap" hidden><a id="donate" target="_blank" rel="noopener">Buy me a coffee ☕</a><br></span>
   <a href="https://danalytics.tech" class="powered"><img src="brand/powered-by-danalytics.svg" alt="Powered by DANalytics" width="182" height="32"></a>
 </footer>
 
 <!-- The number after ?v= must match VERSION in sw.js. It makes phones fetch the new script and style together with the new page. -->
-<script src="app.js?v=25"></script>
+<script src="app.js?v=26"></script>
 </body>
 </html>

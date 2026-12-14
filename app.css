@@ -223,6 +223,14 @@ dialog.datad{width:min(96vw,980px);max-width:none}
 .dcols{margin-top:8px;font-size:14px}.dcols summary{cursor:pointer;font-weight:700;padding:6px 0}.dcols dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:3px 12px}.dcols dt{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px}.dcols dd{margin:0;color:var(--mute);font-size:13px} /* "hidden" always wins, even on rows and grids that set their own display */
 .qrwrap{display:grid;justify-items:center;gap:4px;background:#fff;border-radius:12px;padding:10px;color:#0B416B}
 .qrwrap canvas{width:min(78vw,300px);height:auto;image-rendering:pixelated}
+dialog.appd{max-width:440px;overflow-x:hidden}
+.discwrap{display:grid;place-items:center;padding:6px 0 2px}
+.discwrap canvas{width:min(74vw,300px);height:auto;border-radius:50%;filter:drop-shadow(0 8px 14px rgba(11,65,107,.35))}
+.appurl{text-align:center;font:700 15px Montserrat,system-ui,sans-serif;color:var(--jun);margin-top:6px}
+/* the disc is thrown in from the left and settles flat, so the code ends up straight for the camera */
+@keyframes discin{from{transform:translateX(-130%) rotate(-300deg);opacity:.2}70%{transform:translateX(4%) rotate(8deg);opacity:1}to{transform:none}}
+dialog.appd[open] .discwrap canvas{animation:discin .7s cubic-bezier(.2,.8,.3,1)}
+@media (prefers-reduced-motion:reduce){dialog.appd[open] .discwrap canvas{animation:none}}
 .scanbox{display:grid;gap:4px;margin-top:8px}.scanbox[hidden]{display:none}.scanbox video{width:100%;max-height:44vh;border-radius:12px;background:#000;object-fit:cover}.tst.e3{grid-template-columns:repeat(3,minmax(0,1fr))}
 .dstat{display:grid;gap:3px;padding:7px 0;border-top:1px solid var(--line);font-size:14px}
 .dstat .dn small{color:var(--mute);font-size:12px;margin-left:4px}
