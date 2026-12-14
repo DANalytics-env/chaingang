@@ -1,7 +1,7 @@
 // Service worker: a small script the browser runs in the background.
 // It saves the app's files on the phone so the scorecard opens with no signal.
 // Change VERSION whenever you deploy a new index.html so phones pick up the update.
-const VERSION = "v18";
+const VERSION = "v24";
 const CACHE = "chaingang-" + VERSION;
 const FILES = ["./", "index.html", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png", "fonts/montserrat-latin.woff2", "brand/powered-by-danalytics.svg", "lib/qrcode.js", "lib/jsQR.js"];
 
@@ -27,10 +27,16 @@ self.addEventListener("activate", e => {
 self.addEventListener("fetch", e => {
   if (e.request.method !== "GET") return;
   const url = new URL(e.request.url);
+  // The shared course library and the review page always go straight to the network: never answered from the saved copy
+  if (url.origin === location.origin && (url.pathname.startsWith("/api/") || url.pathname.startsWith("/.netlify/") || url.pathname.endsWith("/admin.html"))) return;
   if (e.request.mode === "navigate") {
     // The page itself: try the network first for the newest version, fall back to the saved copy
-    e.respondWith(fetch(e.request).then(r => { const copy = r.clone(); caches.open(CACHE).then(c => c.put("./", copy)); return r; })
-      .catch(() => caches.match("./")));
+    // On a course the signal is often one weak bar: the network neither answers nor fails, it just hangs.
+    // So if it has not answered in 2.5 seconds, open the saved copy. The fresh one is still saved for next time.
+    const saved = caches.match("./");
+    const net = fetch(e.request).then(r => { if (r.ok) { const copy = r.clone(); caches.open(CACHE).then(c => c.put("./", copy)); } return r; });
+    const slow = new Promise(done => setTimeout(() => saved.then(hit => hit && done(hit)), 2500));
+    e.respondWith(Promise.race([net, slow]).catch(() => saved));
     return;
   }
   if (url.origin === location.origin || url.hostname.endsWith("fonts.gstatic.com")) {
