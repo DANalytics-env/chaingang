@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="app.css?v=30">
+<link rel="stylesheet" href="app.css?v=32">
 </head>
 <body>
 <header>
@@ -31,6 +31,7 @@
     <input type="date" id="date" aria-label="Date">
     <button id="holesb">⛳ All 18</button>
     <button id="editc">✎ Course</button>
+    <button id="guideb">🗺 Course guide</button>
     <span class="lvl" id="lvl" role="group" aria-label="Par level" hidden><button data-lvl="int">Intermediate</button><button data-lvl="adv">Advanced</button></span>
     <button id="addp">+ Player</button>
     <select id="game" aria-label="Game">
@@ -71,6 +72,7 @@
     <button id="clear">Clear card</button>
     <button id="syncb">👥 Group sync</button>
     <button id="pracb">🎯 Putting practice</button>
+    <button id="fieldb">🥏 Field practice</button>
   </div>
   <div class="msg" id="msg" role="status"></div>
   <div class="inst" id="inst" hidden></div>
@@ -137,7 +139,7 @@
     <label class="chk"><input type="checkbox" id="cdaer"> Aerial photos under the maps (for a course you map, downloaded once from the US Geological Survey and kept on this phone)</label>
   </div>
   <p class="note">The first time you open the app each day, an empty card starts on your home course. The name at the top of this page is whose throws the Caddy shows. Everything here stays on this phone.</p>
-  <div class="row" style="margin-top:12px"><button id="cdprac">🎯 Putting practice</button><button id="cddata">📊 My data as tables</button><button id="cdbk">💾 Backup</button><button id="cdshare">🥏 Share the app</button></div>
+  <div class="row" style="margin-top:12px"><button id="cdprac">🎯 Putting practice</button><button id="cdfield">🥏 Field practice</button><button id="cddata">📊 My data as tables</button><button id="cdbk">💾 Backup</button><button id="cdshare">🥏 Share the app</button></div>
 </section>
 </main>
 
@@ -195,7 +197,7 @@
       <p>That also means that if you clear your browser data, uninstall the app or get a new phone, they're gone. So:</p>
       <ul>
         <li>The <b>backup light</b> at the top of History tells you where you stand: green means every round is backed up, orange means some are not.</li>
-        <li><b>Back up now</b> saves everything (rounds, throws, courses, your disc library, practice putts, and photos if you turn that on in Options) as one small file. On most phones it opens the share menu, so you can save it to Google Drive or email it to yourself.</li>
+        <li><b>Back up now</b> saves everything (rounds, throws, courses, your disc library, practice putts, field practice, and photos if you turn that on in Options) as one small file. On most phones it opens the share menu, so you can save it to Google Drive or email it to yourself.</li>
         <li><b>Restore</b> brings that file back, on this phone or a new one. It shows you what is in the file first, and it only adds what's missing, so it never erases anything.</li>
         <li><b>Safety copies</b> (in Options): the app keeps its last few copies in a second storage area on this phone, in case of a glitch.</li>
         <li><b>The bar at the bottom</b> moves between three pages: <b>Card</b> (today's round), <b>Stats</b> (history, backup and your data) and <b>Caddy</b>. <b>▶ Play</b> opens the play screen from anywhere.</li>
@@ -238,6 +240,9 @@
         <li><b>Flight chart:</b> the dashed line is what the flight numbers promise for a right-hand backhand. The dots are where your throws really landed, and the oval shows your spread.</li>
         <li><b>Share card</b> makes an image you can post or text to friends.</li>
         <li>To get stats, pick the disc under the map before you tap <b>🥏 Mark throw</b>.</li>
+        <li><b>🥏 Field practice</b> (on the Card and Caddy pages) measures your whole bag in one go. Stand where you throw from and tap <b>Mark the tee here</b>. Throw every disc. Walk out, and at each disc tap <b>It's here</b> next to its name. You get the distance for each disc, a chart of where they all landed, and the throws count in each disc's stats and in the Caddy. Back at the tee, tap <b>throw another set</b> to go again.</li>
+        <li><b>🗺 Course guide</b> (next to ✎ Course on the card, and under ☰ More while you play) shows the course on the card three ways: the whole course from above on an aerial photo with its length, hills and your record there; a <b>yardage book</b> with one page per hole to swipe through (the hole turned tee to basket, a mark every 100 feet, the putting circles, where your drives have landed, your average and a disc from your bag that fits); and a <b>course poster</b> to print or post, with a code that loads the course into a friend's Chain Gang. One tap keeps the course's aerial photos on the phone for a round with no signal.</li>
+        <li><b>Wrong par?</b> In Play mode, tap the big par number at the top and pick the right one. It is saved on the course for every round from now on.</li>
       </ul>
       <p>Your library and disc photos save on this device with everything else, and go in your backup (tick "include photos" to keep the pictures).</p>
     </details>
@@ -406,12 +411,17 @@
   <div class="inst" id="instr" hidden></div>
   <div class="row rcact"><button type="button" class="primary" id="rcshare">Share recap</button><button type="button" id="rcchal">⚔️ Challenge</button><button type="button" id="rcdone">Done</button></div>
 </dialog>
+<dialog id="guide" class="recap guide" aria-labelledby="gdh">
+  <div class="rtop"><div><div class="dcbrand" id="gdh"><span>Chain</span> <span>Gang</span><small>Course guide</small></div></div><button type="button" id="gdclose" aria-label="Close the course guide">✕</button></div>
+  <div id="guidebody"></div>
+  <div class="row rcact"><button type="button" class="primary" id="gdplay">▶ Play</button><button type="button" id="gdposter" aria-label="Make the course poster">🖼 Poster</button><button type="button" id="gddone">Done</button></div>
+</dialog>
 <dialog id="play" class="play" aria-label="Play mode">
   <!-- 1. Where am I? Hole and par, the two biggest things on the screen -->
   <div class="ptop">
     <button type="button" id="pexit" aria-label="Leave play mode and show the full scorecard">✕<small>Card</small></button>
     <div class="pbig" id="pholebox" tabindex="-1" autofocus style="outline:none"><small>Hole</small><b id="phole" class="num">1</b><span id="pof"></span></div>
-    <div class="pbig par"><small>Par</small><b id="ppar" class="num">3</b><span id="pmeta"></span></div>
+    <div class="pbig par"><small>Par</small><button type="button" id="pparb" class="pparb" aria-label="Change the par for this hole"><b id="ppar" class="num">3</b><i aria-hidden="true">✎</i></button><span id="pmeta"></span></div>
     <button type="button" id="pmore" aria-label="More: group sync and play options">☰<small>More</small></button>
   </div>
   <div class="pbody">
@@ -589,6 +599,22 @@
     <div class="row cact"><button class="primary" value="close">Done</button></div>
   </form>
 </dialog>
+<dialog id="ppard" aria-labelledby="ppardh">
+  <form method="dialog">
+    <h2 id="ppardh">Par for hole 1</h2>
+    <p class="note" id="ppardsub" style="margin-top:0"></p>
+    <div class="row pparrow" id="ppardrow"></div>
+    <div class="row cact"><button value="cancel">Cancel</button></div>
+  </form>
+</dialog>
+<dialog id="fieldd" class="fieldd" aria-labelledby="fieldh">
+  <form method="dialog">
+    <div class="fdtop"><h2 id="fieldh">🥏 Field practice</h2><button value="close" class="fdx" aria-label="Close field practice">✕</button></div>
+    <div class="row" id="fdwho"></div>
+    <div id="fdbody"></div>
+    <div class="row cact"><button class="primary" value="close">Done</button></div>
+  </form>
+</dialog>
 <dialog id="pview" aria-label="Hole photo"><form method="dialog"><img id="pbig" alt=""><button class="primary" value="close">Close</button></form></dialog>
 <nav class="tabbar" id="tabs" aria-label="Sections of the app">
   <button type="button" data-tab="card"><span class="ti" aria-hidden="true">📋</span>Card</button>
@@ -608,6 +634,6 @@
 </footer>
 
 <!-- The number after ?v= must match VERSION in sw.js. It makes phones fetch the new script and style together with the new page. -->
-<script src="app.js?v=30"></script>
+<script src="app.js?v=32"></script>
 </body>
 </html>

@@ -347,6 +347,67 @@ dialog.play[open]{display:flex;flex-direction:column}
 .pracnow{min-height:44px;margin:10px 0 6px;font-size:15px}.pracnow b{font:800 22px Montserrat,sans-serif}
 .pracrow{display:grid;grid-template-columns:54px minmax(0,1fr) 92px;gap:8px;align-items:center;font-size:14px;padding:3px 0}
 .pracrow .track i{left:0;background:var(--good)}
+/* ---- Field practice: mark a tee, throw every disc, walk out and tap each one ---- */
+dialog.fieldd{width:100vw;max-width:560px;height:100dvh;max-height:none;margin:0 auto;border-radius:0;overflow:auto}
+.fdtop{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px}.fdtop h2{margin:0}
+.fdx{min-width:44px;padding:0;font-size:18px;border-radius:50%}
+.fdsteps{margin:4px 0 12px;padding-left:22px;font-size:15px;line-height:1.45}.fdsteps li{margin:5px 0}
+.fdbig{width:100%;min-height:76px;font-size:20px;font-weight:800;border-radius:16px}
+.fdmsg{min-height:22px;margin:8px 0 2px;font-size:14.5px;font-weight:600}.fdmsg:empty{min-height:0;margin:0}
+.fdhead{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.fdlive{font-size:15px;min-height:32px}.fdlive b{font:800 26px Montserrat,sans-serif;color:var(--jun)}
+.fdtip{margin:6px 0 0}
+.fieldd h3{margin:16px 0 6px;font:800 16px Montserrat,system-ui,sans-serif;color:var(--jun)}
+.fdlist{border-bottom:1px solid var(--line)}
+.fdrow{display:grid;grid-template-columns:34px minmax(0,1fr) auto auto;gap:8px;align-items:center;padding:6px 0;border-top:1px solid var(--line);min-height:62px}
+.fdrow .dmini{width:32px;height:32px;margin:0}
+.fdrow .fdq{display:grid;place-items:center;border-radius:50%;border:2px dashed var(--mute);font-weight:800;color:var(--mute);box-sizing:border-box}
+.fdn{min-width:0}.fdn b{display:block;font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fdn small{display:block;color:var(--mute);font-size:12.5px}
+.fdhere{min-height:50px;padding:0 14px;font-weight:800;background:var(--blue);color:#fff;border-radius:14px;white-space:nowrap}.fdhere[disabled]{opacity:.55}
+.fdft{font:800 23px Montserrat,sans-serif;text-align:right;line-height:1.05}
+.fdft small{display:block;font:700 11px system-ui,sans-serif;color:light-dark(#9a6a00,#FFD76A)}
+.fdun{min-height:40px;min-width:40px;padding:0;font-size:16px}
+.fdrow.pb{background:linear-gradient(90deg,transparent 30%,rgba(255,215,106,.28))}
+.fdrow.new .fdft{animation:fdpop .5s cubic-bezier(.2,.9,.3,1.4)}
+@keyframes fdpop{from{transform:scale(.4);opacity:0}to{transform:none;opacity:1}}
+.fdland{animation:fdland .7s cubic-bezier(.2,.8,.3,1);transform-box:fill-box;transform-origin:center}
+@keyframes fdland{from{transform:translateY(70px) scale(.3);opacity:0}to{transform:none;opacity:1}}
+.fdacts{margin:10px 0 0}.fdacts:empty{margin:0}
+.fdtiles{margin:6px 0 10px}
+.fdchart{color:var(--ink);max-width:420px;margin:0 auto}.fdchart svg{display:block;width:100%;height:auto}
+.fdaim{font-size:13.5px;color:var(--mute);margin:8px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap}.fdaim button{min-height:40px;font-size:13.5px;color:var(--ink)}
+.fdrank{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;font:800 11px Montserrat,sans-serif;font-style:normal;margin-right:6px;border:1px solid rgba(11,65,107,.35);vertical-align:1px}
+.fdpast li b{font-size:15px}
+/* ---- Course guide: overview, yardage book, at-a-glance table (shares the recap's dark page) ---- */
+#guidebody{padding:0 16px}
+.guide .gdname{font:800 26px/1.15 Montserrat,sans-serif;margin:6px 0 4px}
+.guide .gdsave{width:100%;margin-top:10px;min-height:48px;padding:8px 12px;background:rgba(255,255,255,.14);color:#fff;font-size:13.5px;line-height:1.3;text-align:left;border-radius:12px}
+.guide .gdsave[disabled]{background:none;border:1px solid rgba(255,255,255,.2);opacity:.85;cursor:default}
+.guide .gdbook{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;margin:6px -16px 0;scrollbar-width:none;outline-offset:-3px}
+.guide .gdbook::-webkit-scrollbar{display:none}
+.guide .gdpage{flex:0 0 100%;scroll-snap-align:center;scroll-snap-stop:always;padding:0 16px;box-sizing:border-box;min-width:0}
+.guide .gdph{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;margin:4px 0 8px}
+.guide .gdph>b{font:800 46px/1 Montserrat,sans-serif;min-width:50px;text-align:center;background:rgba(255,255,255,.14);border-radius:16px;padding:8px 10px}
+.guide .gdph strong{font:800 22px Montserrat,sans-serif}.guide .gdph span small{display:block;font-size:12.5px;opacity:.75}
+.guide .gdel{font-size:13px;text-align:right;opacity:.9;line-height:1.35}
+.guide .gdpm{border-radius:14px;overflow:hidden;background:#0d4470;min-height:140px}
+.guide .gdpm .none{padding:28px 16px;font-size:14px;line-height:1.5;opacity:.85;text-align:center}
+.guide .gdphoto{width:100%;border-radius:14px;margin-top:8px;display:block}
+.guide .gdpn{display:grid;gap:6px;margin-top:8px;font-size:14px;line-height:1.4}.guide .gdpn>div{background:rgba(255,255,255,.08);border-radius:12px;padding:9px 12px}
+.guide .gdpager{display:grid;grid-template-columns:1fr auto 1fr;gap:10px;align-items:center;margin-top:10px;font:700 14px Montserrat,sans-serif}
+.guide .gdpager button{background:rgba(255,255,255,.14);color:#fff;min-height:48px;padding:0 8px}.guide .gdpager button[disabled]{opacity:.35}
+.guide .gdtab{border-radius:14px;overflow:hidden;background:rgba(255,255,255,.06)}
+.guide .gdrow{display:grid;grid-template-columns:1fr 1fr 1.2fr 1.3fr 1.2fr;gap:6px;align-items:center;width:100%;min-height:44px;padding:0 12px;background:none;color:#fff;border-radius:0;border-top:1px solid rgba(255,255,255,.1);font-size:14.5px;text-align:left;box-sizing:border-box}
+.guide .gdrow.hd{font:700 11.5px Montserrat,sans-serif;text-transform:uppercase;letter-spacing:.4px;opacity:.75;min-height:36px;border-top:0}
+.guide .gdtab .gdrow.hd:last-child{border-top:1px solid rgba(255,255,255,.25);opacity:1;font-size:13px}
+.guide .rcact{flex-wrap:nowrap}.guide .rcact button{flex:1 1 auto;padding:0 10px;white-space:nowrap}.guide .rcact .primary{flex:2 1 auto}
+/* ---- Par on the Play screen: the big number is a button ---- */
+.pbig .pparb{background:none;color:inherit;padding:0 2px;min-height:48px;min-width:48px;display:inline-flex;align-items:flex-end;gap:3px;border-radius:10px;justify-self:start}
+.pbig .pparb i{font-style:normal;font-size:13px;opacity:.85;margin-bottom:7px}
+.pparrow{gap:8px;flex-wrap:nowrap}.pparrow button{flex:1;min-height:64px;font:800 26px Montserrat,sans-serif;border-radius:14px;padding:0}
+.pparrow button[aria-pressed=true]{background:var(--blue);color:#fff}
+/* on the Play screen the Undo bar sits under the header, so it never covers Next hole */
+dialog.play .undobar{bottom:auto;top:calc(100px + env(safe-area-inset-top,0px))}
 #pracwho button[aria-pressed=true]{background:var(--pc,var(--blue));color:#fff}
 /* sharing courses */
 .shopts{display:grid;gap:8px}
