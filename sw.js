@@ -1,7 +1,7 @@
 // Service worker: a small script the browser runs in the background.
 // It saves the app's files on the phone so the scorecard opens with no signal.
 // Change VERSION on every deploy so phones pick up the update, and change the two ?v= numbers in index.html to match.
-const VERSION = "v29";
+const VERSION = "v30";
 const CACHE = "chaingang-" + VERSION;
 // app.css and app.js carry the version number, exactly as index.html asks for them, so a page and its script always match.
 const V = VERSION.slice(1);
@@ -22,8 +22,9 @@ self.addEventListener("install", e => {
 });
 
 self.addEventListener("activate", e => {
-  // Delete caches from older versions
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  // Delete the app-file caches from older versions. Other caches stay: "cg-aerial-tiles" holds the aerial photos
+  // the app downloaded for courses you mapped, and those should survive an update.
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE && k.startsWith("chaingang-")).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
 self.addEventListener("fetch", e => {

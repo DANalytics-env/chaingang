@@ -98,9 +98,12 @@ function setPos(h,id){const c=COURSES[draft.course];draft.pos=draft.pos||{};draf
 function played(){const n=COURSES[draft.course].par.length;const h=(draft.holes||[]).filter(i=>i<n);return h.length?h:[...Array(n).keys()]}
 function playOrder(){const h=played().slice().sort((a,b)=>a-b),k=Math.max(0,h.indexOf(draft.start??h[0]));return h.slice(k).concat(h.slice(0,k))}
 const draftKey=()=>{const n=COURSES[draft.course].par.length,h=played();return h.length===n?"all":h.slice().sort((a,b)=>a-b).join("-")};
-const layoutKey=r=>r.holes?r.holes.join("-"):"all"; // rounds only compare with rounds on the same holes
+// Rounds only compare with rounds on the same holes. A round saved before the course grew (18 pars on a course that now has 22)
+// counts as "holes 1 to 18", so it still lines up with a round on those 18 today and never with a full 22.
+const layoutKey=r=>{if(r.holes)return r.holes.join("-");const c=COURSES[r.course],n=(r.par||[]).length;return c&&n&&n<c.par.length?[...Array(n).keys()].join("-"):"all"};
 function holesLabel(){const n=COURSES[draft.course].par.length,h=played().slice().sort((a,b)=>a-b);
   if(h.length===n)return `All ${n}`;const half=Math.ceil(n/2);
+  if(n>18&&h.length===18&&h[17]===17)return "Holes 1 to 18";
   if(h.length===half&&h[0]===0&&h[h.length-1]===half-1)return "Front "+half;
   if(h.length===n-half&&h[0]===half)return "Back "+(n-half);return h.length+" holes"}
 // Each saved round keeps its own pars, so editing a course later never rewrites old scores
@@ -174,6 +177,7 @@ function renderCard(){
   const busy=draft.players.some(p=>p.scores.some(Boolean))||draft.throws.length>0;
   $("playb").innerHTML=busy?`▶ Keep playing · Hole ${sel+1} <small>par ${hp(sel).par} · big buttons · live distance</small>`:`▶ Play mode <small>one hole at a time · big buttons · live distance</small>`;
   $("holesb").textContent="⛳ "+holesLabel()+(ORDER[0]!==Math.min(...ORDER)?` · start #${ORDER[0]+1}`:"");
+  {const b=$("addhole"),N=c.par.length;b.hidden=N>=36;b.innerHTML=`➕ Add hole ${N+1}<small>More holes out there than on the card? Add them here, even in the middle of a round.</small>`}
   const g=effGps();
   const rows=(n>1?[`<li class="hhead" aria-hidden="true"><span></span>${draft.players.map((p,j)=>`<span style="color:${PCOL[j]}">${esc(p.name)}</span>`).join("")}</li>`]:[]).concat(
     ORDER.map(i=>{const par=PARS[i],x=hp(i);return `<li class="hole${i===sel?" cur":""}">${x.pos?`<button class="pin" data-pin="${i}" aria-label="Hole ${i+1} basket position ${x.pos.id}. Tap to change">${x.pos.id}</button>`:""}<button class="hn" data-sel="${i}" aria-label="Show hole ${i+1} on the map"><span class="n num">${i+1}</span><span class="meta">Par ${par}${g[i+1]?`<span class="gps" title="Has GPS"> ●</span>`:""}<br>${x.ft?x.ft+"′":"&nbsp;"}${ghostOn(i)?`<span class="gh" title="${esc(draft.ghost.n)}'s ghost"> 👻${draft.ghost.sc[i]}</span>`:""}</span></button>`+
@@ -218,6 +222,66 @@ const tile2lon=(x,z)=>x/2**z*360-180;
 const tile2lat=(y,z)=>{const n=Math.PI-2*Math.PI*y/2**z;return 180/Math.PI*Math.atan(Math.sinh(n))};
 const lon2tile=(lon,z)=>Math.floor((lon+180)/360*2**z);
 const lat2tile=(lat,z)=>{const r=lat*Math.PI/180;return Math.floor((1-Math.log(Math.tan(r)+1/Math.cos(r))/Math.PI)/2*2**z)};
+// ---------- Aerial photos for any course ----------
+// Built-in courses ship their photo squares inside the app. For a course you map yourself, the app asks the
+// US Geological Survey (public-domain NAIP imagery) for the squares around your tees, baskets and throws, once,
+// and keeps them on the phone (Cache Storage), so the photo is there next time with no signal.
+// All that is sent is the corner coordinates of each map square. Off switch: Caddy page (saved as "cg-aerial").
+const AER_HOST="https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer/exportImage";
+const aerURL=(z,x,y)=>{const M=20037508.342789244,s=2*M/2**z,x0=-M+x*s,y1=M-y*s,f=v=>v.toFixed(2);
+  return `${AER_HOST}?bbox=${f(x0)},${f(y1-s)},${f(x0+s)},${f(y1)}&bboxSR=3857&imageSR=3857&size=256,256&format=jpg&f=image`};
+const aerialOn=()=>ls.get("cg-aerial",true)!==false;
+const TILE_CACHE="cg-aerial-tiles",TILES=new Map(); // "z/x/y" -> {st:"wait"|"ok"|"direct"|"bad", url, t}
+let tileDirect=false,tileT=0,tileRun=0;const tileQ=[];
+function tileURL(z,x,y){ // the picture for one map square, or "" while it is still on its way
+  const k=`${z}/${x}/${y}`;
+  if(AERIAL&&AERIAL.set.has(k))return `aerial/${k}.jpg`;
+  if(!aerialOn())return "";
+  let t=TILES.get(k);
+  if(t&&t.st==="bad"&&Date.now()-t.t>45000)t=null; // failed a while ago (no signal?): try again
+  if(!t){t={st:"wait",url:"",t:Date.now()};TILES.set(k,t);tileQ.push([k,z,x,y]);pumpTiles()}
+  return t.url;
+}
+function pumpTiles(){while(tileRun<4&&tileQ.length){tileRun++;loadTile(...tileQ.shift()).finally(()=>{tileRun--;pumpTiles()})}}
+async function loadTile(k,z,x,y){
+  const t=TILES.get(k),src=aerURL(z,x,y);
+  try{
+    let cache=null,res=null;
+    try{cache=await caches.open(TILE_CACHE);res=await cache.match(src)}catch{} // some private windows have no Cache Storage
+    if(!res&&tileDirect){t.st="direct";t.url=src}
+    else{
+      if(!res){res=await fetch(src,{mode:"cors",credentials:"omit"});
+        if(!res.ok||!/^image\//.test(res.headers.get("content-type")||""))throw new Error("no picture");
+        if(cache)cache.put(src,res.clone()).catch(()=>{})}
+      t.url=URL.createObjectURL(await res.blob());t.st="ok"}
+  }catch(err){
+    // Could not read the picture. If the server still answers a plain picture request, only the "may a web page read this" rule failed:
+    // show the picture straight from USGS instead (it then cannot be kept for offline or drawn into a share picture).
+    let reach=false;if(err instanceof TypeError)try{await fetch(src,{mode:"no-cors",credentials:"omit"});reach=true}catch{}
+    if(reach){tileDirect=true;t.st="direct";t.url=src}else t.st="bad";
+  }
+  t.t=Date.now();if(t.url){clearTimeout(tileT);tileT=setTimeout(tilesIn,180)}
+}
+// photos arrived: redraw whatever map is on screen
+function tilesIn(){try{renderMap();if($("recap").open&&recapRound)paintRecapMap()}catch(e){console.error(e)}}
+// The photo squares that cover a view. view = [x, y, width, height] in feet around the centre point o; u = feet per screen pixel.
+// fine = use the sharpest squares that fit in "max" (the recap and its share picture are looked at closely)
+function aerialTiles(view,o,u,pad=.3,max=40,fine=false){
+  const lonOf=x=>o[1]+x/(FT_PER_DEG*Math.cos(o[0]*Math.PI/180)),latOf=y=>o[0]-y/FT_PER_DEG,P=view[2]*pad;
+  let z=fine?18:view[2]>2600?16:view[2]>1300?17:18,r;
+  for(;;){r=[lon2tile(lonOf(view[0]-P),z),lon2tile(lonOf(view[0]+view[2]+P),z),lat2tile(latOf(view[1]-P),z),lat2tile(latOf(view[1]+view[3]+P),z)];
+    if((r[1]-r[0]+1)*(r[3]-r[2]+1)<=max||z<=13)break;z--}
+  let svg="",n=0,wait=0;const list=[];
+  for(let x=r[0];x<=r[1];x++)for(let y=r[2];y<=r[3];y++){const url=tileURL(z,x,y),rec=TILES.get(`${z}/${x}/${y}`);
+    if(!url){if(rec&&rec.st==="wait")wait++;continue}n++;
+    const A=toXY([tile2lat(y,z),tile2lon(x,z)],o),B=toXY([tile2lat(y+1,z),tile2lon(x+1,z)],o);
+    list.push({url,x:A[0],y:A[1],w:B[0]-A[0],h:B[1]-A[1],safe:!rec||rec.st==="ok"});
+    svg+=`<image href="${esc(url)}" x="${A[0]}" y="${A[1]}" width="${B[0]-A[0]+.6*u}" height="${B[1]-A[1]+.6*u}" preserveAspectRatio="none"/>`}
+  return{svg:`<g class="aerial">${svg}</g>`,n,wait,z,list};
+}
+// wait (a few seconds at most) until the squares for a view have arrived or failed
+async function tilesSettle(fn,ms=6000){const t0=Date.now();for(;;){const A=fn();if(!A.wait||Date.now()-t0>ms)return A;await new Promise(r=>setTimeout(r,150))}}
+const loadImg=src=>new Promise((ok,no)=>{const im=new Image();im.onload=()=>ok(im);im.onerror=no;im.src=src});
 // Rough "plays like": add about 1 ft of distance for every foot you throw uphill (subtract downhill). Tune to taste.
 const PLAYS_LIKE_FT_PER_FT=1.0;
 // Where elevation comes from: "sign" (the number printed on the tee sign) or "model" (USGS elevation data).
@@ -306,9 +370,11 @@ function renderMap(){
   const u=view[2]/W; // feet per screen pixel, so marks stay the same size when zoomed
   let out="";
   // ---- background: aerial photo tiles when we have them, otherwise a light grid ----
-  const hasAerial=(AERIAL||OVERVIEW)&&draft.course in BUILTIN;
-  if(hasAerial&&!AERIAL)out+=`<rect x="${view[0]-view[2]}" y="${view[1]-view[3]}" width="${view[2]*3}" height="${view[3]*3}" fill="#6f7a5c"/>`;
-  if(hasAerial&&AERIAL){
+  // built-in courses use the photo squares that ship with the app; a course you mapped gets its squares from USGS (see aerialTiles)
+  const builtin=draft.course in BUILTIN,AV=builtin?null:aerialTiles(view,o,u),hasAerial=builtin?!!(AERIAL||OVERVIEW):AV.n>0;
+  if(AV&&AV.n)out+=`<rect x="${view[0]-view[2]}" y="${view[1]-view[3]}" width="${view[2]*3}" height="${view[3]*3}" fill="#6f7a5c"/>`+AV.svg;
+  if(builtin&&hasAerial&&!AERIAL)out+=`<rect x="${view[0]-view[2]}" y="${view[1]-view[3]}" width="${view[2]*3}" height="${view[3]*3}" fill="#6f7a5c"/>`;
+  if(builtin&&hasAerial&&AERIAL){
     const want=view[2]>2600?16:view[2]>1300?17:18,z=AERIAL.zooms.includes(want)?want:Math.max(...AERIAL.zooms.filter(q=>q<=want),Math.min(...AERIAL.zooms));
     const pad=view[2]*.6,lonOf=x=>o[1]+x/(FT_PER_DEG*Math.cos(o[0]*Math.PI/180)),latOf=y=>o[0]-y/FT_PER_DEG;
     const tx0=lon2tile(lonOf(view[0]-pad),z),tx1=lon2tile(lonOf(view[0]+view[2]+pad),z),ty0=lat2tile(latOf(view[1]-pad),z),ty1=lat2tile(latOf(view[1]+view[3]+pad),z);
@@ -319,7 +385,7 @@ function renderMap(){
     out+=`</g>`;
   }
   if(hasAerial){const pad=view[2]*.6;
-    if(OVERVIEW){const A=toXY([OVERVIEW.north,OVERVIEW.west],o),B=toXY([OVERVIEW.south,OVERVIEW.east],o);
+    if(OVERVIEW&&builtin){const A=toXY([OVERVIEW.north,OVERVIEW.west],o),B=toXY([OVERVIEW.south,OVERVIEW.east],o);
       out+=`<image class="aerial" href="aerial/${OVERVIEW.image}" x="${A[0]}" y="${A[1]}" width="${B[0]-A[0]}" height="${B[1]-A[1]}" preserveAspectRatio="none"/>`}
     out+=`<rect x="${view[0]-pad}" y="${view[1]-pad}" width="${view[2]+2*pad}" height="${view[3]+2*pad}" fill="#0B416B" opacity=".18"/>`;
   }else{
@@ -778,6 +844,7 @@ function renderHist(){
   $("pa").value=keepA;$("pb").value=keepB;
   const A=$("pa").value,B=$("pb").value;
   $("histsub").textContent=`${c.name.replace(/ \(\d+\)$/,"")} · ${holesLabel()}. Pick another course at the top to see its history.`;
+  $("allrounds").innerHTML=`🗂 Saved rounds (${rounds.length})<small>every course · open, share or delete</small>`;
   const LK=draftKey(),all=chrono(rounds),cr=all.filter(r=>r.course===k&&layoutKey(r)===LK);
   const series=nm=>cr.filter(r=>r.players.some(p=>p.name===nm)).map(r=>{const p=r.players.find(q=>q.name===nm);return{r,p,rel:relOf(r,p)}});
   const sa=series(A);
@@ -802,8 +869,8 @@ function renderHist(){
 
   renderThrowStats(A);
   $("hbh").textContent=`Where ${A||"you"} gains and loses strokes (avg vs par)`;
-  const sh=sa.filter(x=>x.p.scores.length===c.par.length); // only rounds played on the current layout
   const PL=new Set(played());
+  const sh=sa.filter(x=>[...PL].every(i=>x.p.scores[i]>0)); // only rounds that scored every hole in today's layout
   $("hbars").innerHTML=sh.length?c.par.map((par,i)=>{if(!PL.has(i))return "";
     const a=sum(sh.map(x=>x.p.scores[i]-(parsOf(x.r)[i]??par)))/sh.length,w=Math.min(50,Math.abs(a)*25);
     return `<div class="hbar"><span class="num">#${i+1}</span><span class="track"><i style="left:${a>=0?50:50-w}%;width:${w}%;background:${a>0?"var(--bad)":"var(--good)"}"></i></span><span class="num ${cls(Math.round(a*10))}" style="text-align:right">${a>0?"+":""}${a.toFixed(2)}</span></div>`}).join(""):`<div class="empty">Save a round to see the toughest holes.</div>`;
@@ -815,7 +882,7 @@ $("list").addEventListener("click",e=>{
   const rc=e.target.closest("button[data-recap]");if(rc){const r=rounds.find(x=>x.id===rc.dataset.recap);if(r)openRecap(r);return}
   const b=e.target.closest("button[data-del]");if(!b)return;
   if(b.dataset.arm!=="1"){b.dataset.arm="1";b.textContent="Confirm";setTimeout(()=>{if(b.isConnected){b.dataset.arm="";b.textContent="Delete"}},3000);return}
-  const r=rounds.find(x=>x.id===b.dataset.del);if(!r)return;rounds=rounds.filter(x=>x!==r);ls.set("cg-gone-rounds",[...ls.get("cg-gone-rounds",[]),r.id].slice(-500));persist(r,true);renderHist();
+  deleteRound(b.dataset.del);
 });
 
 const svg=$("chart");let last=[];
@@ -1815,6 +1882,8 @@ function renderNext(){ // the Next button, including the countdown
   nx.innerHTML=last?`🏁 Finish round<small>${missing().length?missing().length+" scores still to fill in":"everything is scored"}</small>`
     :autoN?`Next hole in ${autoN}…<small>tap anywhere to stay on hole ${sel+1}</small>`:`Next hole ▶<small>Hole ${O[k+1]+1} · par ${PARS[O[k+1]]}</small>`;
   $("pprev").disabled=k<=0;
+  // standing on the course's last hole: one tap adds the next one (the 18-hole card that turned out to be 22)
+  {const b=$("paddhole"),N=COURSES[draft.course].par.length;b.hidden=!(sel===N-1&&N<36);if(!b.hidden)b.textContent=`➕ More holes out here? Add hole ${N+1}`}
 }
 function renderPlay(){
   if(!$("play").open)return;
@@ -1890,7 +1959,7 @@ function renderFinish(){
       return `<div class="ft" style="--pc:${PCOL[j]}"><b>${esc(p.name)}</b><span class="num ${cls(rel)}">${done.length?fmt(rel):"–"}</span><small>${tot} strokes · ${done.length} of ${O.length} holes</small></div>`}).join("")+
     (M.length?(()=>{const by=new Map();for(const [j,i] of M)by.set(i,[...(by.get(i)||[]),draft.players[j].name]);
       return `<div><b>Still need a score.</b> Tap a hole to go fill it in:</div><div class="miss">${[...by].map(([i,who])=>`<button type="button" data-go="${i}"><b>Hole ${i+1}</b> · ${who.length===draft.players.length&&who.length>1?"everyone":esc(who.join(", "))}</button>`).join("")}</div>`})():"")+
-    `<div class="act"><button type="button" class="save" id="pfsave" ${M.length?"disabled":""}>💾 Save round and see the recap</button><button type="button" id="pfback">Keep playing</button></div></div>`;
+    `<div class="act"><button type="button" class="save" id="pfsave" ${M.length?"disabled":""}>💾 Save round and see the recap</button><button type="button" id="pfback">Keep playing</button>${COURSES[draft.course].par.length<36?`<button type="button" class="more" id="pfadd">➕ This course has more holes: add hole ${COURSES[draft.course].par.length+1}</button>`:""}</div></div>`;
 }
 function closeFinish(){finOpen=false;$("pfin").hidden=true}
 async function openPlay(){
@@ -1937,6 +2006,7 @@ $("play").addEventListener("click",e=>{
   if(t.closest("#pmsync")){$("pmores").hidden=true;$("syncb").click();return}
   if(t.closest("#pmclose")||t===$("pmores")){$("pmores").hidden=true;return}
   if(t.closest("#pfback")){closeFinish();return}
+  if(t.closest("#pfadd")){openAddHoles();return}
   if(t.closest("#pfsave")){$("save").click();return}
   if(t===$("pfin")){closeFinish();return}
   if(t.closest("#pthrow")||t.closest("#pplayers"))throwTap(e);
@@ -2050,7 +2120,7 @@ function raceSVG(r,D,W=360,H=190,fs=1){ // running score vs par, hole by hole. f
   const {order,pars,P}=D,pad={l:30*fs,r:12*fs,t:24*fs,b:22*fs};const runs=P.map(p=>{let c=0;return [0,...order.map(i=>c+=(p.scores[i]||0)-pars[i])]});
   const all=runs.flat(),lo=Math.min(-1,...all),hi=Math.max(1,...all),X=i=>pad.l+i/order.length*(W-pad.l-pad.r),Y=v=>pad.t+(hi-v)/(hi-lo)*(H-pad.t-pad.b);
   let g=`<line x1="${pad.l}" x2="${W-pad.r}" y1="${Y(0)}" y2="${Y(0)}" stroke="#ffffff" stroke-opacity=".45" stroke-dasharray="4 3"/><text x="${pad.l-5}" y="${Y(0)+4}" text-anchor="end" font-size="${10*fs}" fill="#fff" opacity=".7">E</text>`;
-  for(const v of [lo,hi])if(v!==0)g+=`<text x="${pad.l-5}" y="${Y(v)+4*fs}" text-anchor="end" font-size="${10*fs}" fill="#fff" opacity=".7">${fmt(v)}</text>`;
+  for(const v of [lo,hi])if(v!==0&&Math.abs(Y(v)-Y(0))>11*fs)g+=`<text x="${pad.l-5}" y="${Y(v)+4*fs}" text-anchor="end" font-size="${10*fs}" fill="#fff" opacity=".7">${fmt(v)}</text>`;
   order.forEach((h,i)=>{if(order.length<=18||i%2===0)g+=`<text x="${X(i+1)}" y="${H-6*fs}" text-anchor="middle" font-size="${9*fs}" fill="#fff" opacity=".6">${h+1}</text>`});
   // label y positions, pushed apart so names don't overlap when players finish close
   const ly=runs.map((rn,j)=>({j,y:Y(rn[rn.length-1])-8*fs})).sort((a,b)=>a.y-b.y);for(let k=1;k<ly.length;k++)if(ly[k].y-ly[k-1].y<13*fs)ly[k].y=ly[k-1].y+13*fs;
@@ -2059,20 +2129,115 @@ function raceSVG(r,D,W=360,H=190,fs=1){ // running score vs par, hole by hole. f
     `<circle cx="${X(rn.length-1)}" cy="${Y(rn[rn.length-1])}" r="${5*fs}" fill="${col}"/><text x="${X(rn.length-1)-8*fs}" y="${LY[j]}" text-anchor="end" font-size="${11*fs}" font-weight="800" fill="${col}" font-family="Montserrat,sans-serif">${esc(P[j].name)} ${fmt(rn[rn.length-1])}</text>`});
   return `<svg viewBox="0 0 ${W} ${H}" font-family="system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif" role="img" aria-label="Score race">${g}</svg>`;
 }
-function recapMap(r,D){ // every drive and throw of the round, drawn over the course
-  const c=COURSES[r.course];if(!c)return "";const T=D.T.filter(t=>t.from&&t.to&&!t.made),holes=D.order.filter(i=>(c.gps[i+1]||{}).tee);
-  const pts=[...T.flatMap(t=>[t.from,t.to]),...holes.flatMap(i=>[c.gps[i+1].tee,c.gps[i+1].basket].filter(Boolean))];if(pts.length<2)return "";
+// Where everything in a round sits on the ground: tees, baskets and every marked throw, in feet around a centre point.
+// hole = null covers the whole round; a hole index zooms to that one hole.
+function recapGeo(r,D,hole=null){
+  const c=COURSES[r.course]||{gps:{},pos:{}};
+  const spot=i=>{const gp=(c.gps||{})[i+1]||{},B=(r.pos||{})[i+1]&&((c.pos||{})[i+1]||[]).find(q=>q.id===r.pos[i+1]);return{i,tee:gp.tee||null,basket:B&&B.basket||gp.basket||null}};
+  const H=D.order.map(spot).filter(s=>s.tee||s.basket),T=D.T.filter(t=>t.from&&t.to);
+  const hs=hole==null?H:H.filter(s=>s.i===hole),ts=hole==null?T:T.filter(t=>t.h===hole);
+  const pts=[...ts.flatMap(t=>[t.from,t.to]),...hs.flatMap(s=>[s.tee,s.basket].filter(Boolean))];
+  if(pts.length<2)return null;
   const o=[sum(pts.map(p=>p[0]))/pts.length,sum(pts.map(p=>p[1]))/pts.length],xy=pts.map(p=>toXY(p,o)),xs=xy.map(p=>p[0]),ys=xy.map(p=>p[1]);
-  let x0=Math.min(...xs)-60,x1=Math.max(...xs)+60,y0=Math.min(...ys)-60,y1=Math.max(...ys)+60,w=x1-x0,h=y1-y0;if(h<w*.55){y0-=(w*.55-h)/2;h=w*.55}
-  const u=w/360;let g="";
-  if(OVERVIEW&&r.course in BUILTIN){const A=toXY([OVERVIEW.north,OVERVIEW.west],o),B=toXY([OVERVIEW.south,OVERVIEW.east],o);g+=`<image href="aerial/${OVERVIEW.image}" x="${A[0]}" y="${A[1]}" width="${B[0]-A[0]}" height="${B[1]-A[1]}" preserveAspectRatio="none" opacity=".85"/>`}
-  g+=`<rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="#0B416B" opacity="${OVERVIEW&&r.course in BUILTIN?.25:.35}"/>`;
-  for(const i of holes){const gp=c.gps[i+1],B=(r.pos||{})[i+1]&&((c.pos||{})[i+1]||[]).find(q=>q.id===r.pos[i+1]),bk=B&&B.basket||gp.basket,Tt=toXY(gp.tee,o);
-    if(bk){const Bb=toXY(bk,o);g+=`<line x1="${Tt[0]}" y1="${Tt[1]}" x2="${Bb[0]}" y2="${Bb[1]}" stroke="#fff" stroke-opacity=".35" stroke-width="${1.5*u}" stroke-dasharray="${4*u} ${4*u}"/><circle cx="${Bb[0]}" cy="${Bb[1]}" r="${7*u}" fill="#fa6e00" stroke="#fff" stroke-width="${1.5*u}"/><text x="${Bb[0]}" y="${Bb[1]+3*u}" text-anchor="middle" font-size="${8*u}" font-weight="800" fill="#fff">${i+1}</text>`}
-    g+=`<rect x="${Tt[0]-5*u}" y="${Tt[1]-3*u}" width="${10*u}" height="${6*u}" rx="${1.5*u}" fill="#d5d9dd"/>`}
-  for(const t of T){const j=r.players.findIndex(p=>p.name===t.p),F=toXY(t.from,o),Q=toXY(t.to,o),col=RCOL[(j<0?0:j)%4];
-    g+=`<line x1="${F[0]}" y1="${F[1]}" x2="${Q[0]}" y2="${Q[1]}" stroke="${col}" stroke-width="${2.2*u}" stroke-linecap="round"/><circle cx="${Q[0]}" cy="${Q[1]}" r="${3*u}" fill="${col}" stroke="#082f4e" stroke-width="${u}"/>`}
-  return `<svg viewBox="${x0} ${y0} ${w} ${h}" style="border-radius:14px" role="img" aria-label="Map of every throw this round">${g}</svg>`;
+  const m=hole==null?80:50,x0=Math.min(...xs)-m,x1=Math.max(...xs)+m,y0=Math.min(...ys)-m,y1=Math.max(...ys)+m;
+  let w=Math.max(x1-x0,200),h=Math.max(y1-y0,120);const ratio=Math.max(.6,Math.min(1.05,h/w)); // the picture is never a thin strip and never taller than about a square
+  if(h<w*ratio)h=w*ratio;else w=h/ratio;
+  const bar=w/360*24; // a strip along the bottom for the scale bar, so it never sits on a tee
+  return{o,box:[(x0+x1)/2-w/2,(y0+y1)/2-h/2,w,h+bar],H,T,ts};
+}
+// One colour per disc when a single player marked throws, otherwise one colour per player
+function recapColors(r,D){
+  const T=D.T.filter(t=>t.from&&t.to),who=[...new Set(T.map(t=>t.p))],byDisc=who.length===1&&T.some(t=>t.disc);
+  const dcol=n=>n?discColor(discBy(n)||{name:n,id:n}):"#cfd8e0",pcol=n=>RCOL[Math.max(0,r.players.findIndex(p=>p.name===n))%4];
+  return{byDisc,col:t=>byDisc?dcol(t.disc):pcol(t.p),legend:byDisc?[...new Set(T.map(t=>t.disc||""))].map(n=>[n||"No disc picked",dcol(n)]):who.map(n=>[n,pcol(n)])};
+}
+const haloOf=col=>/^#[0-9a-f]{6}$/i.test(col)&&isLight(col)?"#082f4e":"#ffffff";
+function recapMapSVG(r,D,hole=null){ // every throw of the round (or of one hole) drawn over the aerial photo
+  const G=recapGeo(r,D,hole);if(!G)return "";
+  const [x0,y0,w,h]=G.box,u=w/360,K=recapColors(r,D),AV=aerialTiles(G.box,G.o,u,0,hole==null?42:20,true),photo=AV.n>0,N=n=>+n.toFixed(1);
+  let top="",g=`<rect x="${N(x0)}" y="${N(y0)}" width="${N(w)}" height="${N(h)}" fill="${photo?"#56624a":"#0d4470"}"/>`;
+  if(photo)g+=AV.svg+`<rect x="${N(x0)}" y="${N(y0)}" width="${N(w)}" height="${N(h)}" fill="#082f4e" opacity=".26"/>`;
+  for(const s of G.H){const on=hole==null||s.i===hole,T=s.tee&&toXY(s.tee,G.o),B=s.basket&&toXY(s.basket,G.o),op=on?1:.4;
+    if(T&&B)g+=`<line x1="${N(T[0])}" y1="${N(T[1])}" x2="${N(B[0])}" y2="${N(B[1])}" stroke="#fff" stroke-opacity="${.5*op}" stroke-width="${N(1.5*u)}" stroke-dasharray="${N(4*u)} ${N(4*u)}"/>`;
+    if(T)g+=`<rect x="${N(T[0]-5*u)}" y="${N(T[1]-3*u)}" width="${N(10*u)}" height="${N(6*u)}" rx="${N(1.5*u)}" fill="#e3e7ea" stroke="#0B416B" stroke-width="${N(u)}" opacity="${op}"/>`;
+    if(B)top+=`<g opacity="${op}" data-rch="${s.i}" style="cursor:pointer"><circle cx="${N(B[0])}" cy="${N(B[1])}" r="${N(7.5*u)}" fill="#fa6e00" stroke="#fff" stroke-width="${N(1.5*u)}"/><text x="${N(B[0])}" y="${N(B[1]+3*u)}" text-anchor="middle" font-size="${N(8.5*u)}" font-weight="800" font-family="Montserrat,sans-serif" fill="#fff">${s.i+1}</text><title>Hole ${s.i+1}</title></g>`}
+  for(const t of G.ts){const F=toXY(t.from,G.o),Q=toXY(t.to,G.o),col=K.col(t),halo=haloOf(col);
+    g+=`<line x1="${N(F[0])}" y1="${N(F[1])}" x2="${N(Q[0])}" y2="${N(Q[1])}" stroke="${halo}" stroke-opacity=".8" stroke-width="${N(4.4*u)}" stroke-linecap="round"/><line x1="${N(F[0])}" y1="${N(F[1])}" x2="${N(Q[0])}" y2="${N(Q[1])}" stroke="${col}" stroke-width="${N(2.4*u)}" stroke-linecap="round"/>`;
+    if(!t.made)g+=`<circle cx="${N(Q[0])}" cy="${N(Q[1])}" r="${N((hole==null?3.2:7)*u)}" fill="${col}" stroke="${halo}" stroke-width="${N(u)}"/>`+(hole==null?"":`<text x="${N(Q[0])}" y="${N(Q[1]+3*u)}" text-anchor="middle" font-size="${N(8.5*u)}" font-weight="800" font-family="Montserrat,sans-serif" fill="${halo}">${t.n}</text>`)}
+  const sb=w>1500?500:w>700?200:w>320?100:50;
+  g+=top+`<g transform="translate(${N(x0+10*u)},${N(y0+h-10*u)})"><rect x="${N(-4*u)}" y="${N(-14*u)}" width="${N(sb+44*u)}" height="${N(19*u)}" rx="${N(4*u)}" fill="#082f4e" opacity=".7"/><line x2="${sb}" stroke="#fff" stroke-width="${N(2.5*u)}"/><text x="${N(sb+5*u)}" y="${N(3.5*u)}" font-size="${N(10*u)}" font-weight="700" fill="#fff">${sb} ft</text></g>`+
+    `<g transform="translate(${N(x0+w-16*u)},${N(y0+18*u)})"><circle r="${N(11*u)}" fill="#082f4e" opacity=".7"/><path d="M0 ${N(-7*u)}L${N(4*u)} ${N(5*u)}L0 ${N(2.5*u)}L${N(-4*u)} ${N(5*u)}Z" fill="#fff"/></g>`;
+  if(photo)g+=`<text x="${N(x0+w-6*u)}" y="${N(y0+h-6*u)}" text-anchor="end" font-size="${N(8.5*u)}" fill="#fff" opacity=".85">Imagery: USGS</text>`;
+  return `<svg viewBox="${N(x0)} ${N(y0)} ${N(w)} ${N(h)}" class="rcmap" data-photo="${photo?AV.n:0}" role="img" aria-label="${hole==null?"Map of every throw this round":"Map of the throws on hole "+(hole+1)}" font-family="system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif">${g}</svg>`;
+}
+// One throw in words
+function throwLine(t){
+  const d=t.disc?`<b>${esc(t.disc)}</b> · `:"";
+  if(t.kind==="putt")return `${d}putt${t.before!=null?` from ${t.before}′`:""}${t.circle?` (${esc(t.circle)})`:""} · ${t.made?"in ✓":"missed"}`;
+  return `${d}${t.kind==="drive"?"drive":"approach"}${t.ft?` ${t.ft}′`:""}${t.made?" · in the basket ✓":t.left!=null?` · ${t.left}′ to go`:""}${!t.made&&t.side!=null&&Math.abs(t.side)>=6?` · ${Math.abs(t.side)}′ ${t.side<0?"left":"right"} of the line`:""}`;
+}
+let recapRound=null,recapHole=null;
+function paintRecapMap(){ // the map, the hole buttons under it and the throw-by-throw list for the hole that is picked
+  const r=recapRound,box=$("rcmap");if(!r||!box)return;
+  const D=recapData(r),{pars,P,T}=D;let pic=recapMapSVG(r,D,recapHole);
+  if(!pic&&recapHole!=null){recapHole=null;pic=recapMapSVG(r,D,null)} // a hole with nothing to draw: stay on the whole round
+  if(box._pic!==pic){box.innerHTML=pic;box._pic=pic}
+  $("rcholes").querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.rch===(recapHole==null?"all":String(recapHole)))));
+  const i=recapHole,out=$("rchole");
+  if(i==null){out.innerHTML=`Tap a hole number to zoom in and read it throw by throw.`;return}
+  const gp=(COURSES[r.course]||{gps:{}}).gps[i+1]||{},ft=gp.tee&&gp.basket?feet(gp.tee,gp.basket):0;
+  out.innerHTML=`<b>Hole ${i+1}</b> · par ${pars[i]}${ft?` · ${ft}′ tee to basket`:""}`+P.map(p=>{const L=T.filter(t=>t.p===p.name&&t.h===i).sort((a,b)=>a.n-b.n),s=p.scores[i];
+    return `<div class="who" style="color:${RCOL[p.j%4]}">${esc(p.name)}${s?`: ${s} (${scoreWord(s-pars[i])})`:""}</div>`+(L.length?`<ol>${L.map(t=>`<li>${throwLine(t)}</li>`).join("")}</ol>`:`<div class="rcsub" style="margin:2px 0 0">No throws marked on this hole.</div>`)}).join("");
+}
+// A player's round in numbers
+function recapNumbers(D,p){
+  const {order,pars,T}=D,L=T.filter(t=>t.p===p.name),ok=t=>t.acc==null||t.acc<=50,mix={e:0,b:0,p:0,o:0,d:0};
+  let run=0,best=0;for(const i of order){const s=p.scores[i];if(!s){run=0;continue}const d=s-pars[i];mix[s===1||d<=-2?"e":d===-1?"b":d===0?"p":d===1?"o":"d"]++;run=d<=0?run+1:0;best=Math.max(best,run)}
+  const dr=L.filter(t=>t.kind==="drive"&&t.ft>0&&ok(t)).map(t=>t.ft),pu=L.filter(t=>t.kind==="putt"),c=k=>{const a=pu.filter(t=>t.circle===k);return[a.filter(t=>t.made).length,a.length]},lp=pu.filter(t=>t.made&&t.before>0).sort((a,b)=>b.before-a.before)[0];
+  return{mix,streak:best,throws:L.length,drives:dr.length,driveAvg:dr.length?sum(dr)/dr.length:null,driveMax:dr.length?Math.max(...dr):null,c1:c("C1"),c2:c("C2"),longPutt:lp?lp.before:null,reg:regStats(L),thrown:sum(L.filter(t=>!t.made&&ok(t)).map(t=>t.ft||0))};
+}
+const MIXK=[["e","#3FA7DD","eagle or better","eagles or better"],["b","#72AE5A","birdie","birdies"],["p","rgba(255,255,255,.3)","par","pars"],["o","#fa6e00","bogey","bogeys"],["d","#dc3c3d","double or worse","doubles or worse"]];
+function numRows(N){ // [label, value, small print] for every number that has something behind it
+  const pct=(a,b)=>Math.round(100*a/b)+"%",R=N.reg,out=[];
+  if(N.driveMax!=null)out.push(["Longest drive",N.driveMax+"′",""],["Average drive",Math.round(N.driveAvg)+"′",`${N.drives} drive${N.drives>1?"s":""} measured`]);
+  if(N.c1[1])out.push(["Circle 1 putting",pct(...N.c1),`${N.c1[0]} of ${N.c1[1]} inside 33′`]);
+  if(N.c2[1])out.push(["Circle 2 putting",pct(...N.c2),`${N.c2[0]} of ${N.c2[1]} from 33′ to 66′`]);
+  if(N.longPutt!=null)out.push(["Longest putt made",N.longPutt+"′",""]);
+  if(R.lined)out.push(["Drives on line",pct(R.online,R.lined),`${R.online} of ${R.lined} within 30′ of the line`]);
+  if(R.holes)out.push(["Circle 1 in regulation",pct(R.c1r,R.holes),`${R.c1r} of ${R.holes} holes with a putt for birdie`]);
+  if(R.parked)out.push(["Parked",String(R.parked),`drive${R.parked>1?"s":""} inside 11′`]);
+  if(R.scrN)out.push(["Scramble",pct(R.scr,R.scrN),`par or better on ${R.scr} of ${R.scrN} after missing circle 1`]);
+  if(N.streak>=3)out.push(["Best streak",N.streak+" holes","in a row at par or better"]);
+  if(N.thrown>0)out.push(["Distance thrown",N.thrown>=5280?(N.thrown/5280).toFixed(2)+" mi":Math.round(N.thrown).toLocaleString()+"′",`${N.throws} throws marked`]);
+  return out;
+}
+function recapNumbersHTML(D){
+  const NS=D.P.map(p=>recapNumbers(D,p));
+  if(D.P.length===1){const N=NS[0],tot=sum(Object.values(N.mix))||1,rows=numRows(N);
+    return `<div class="rcmix" role="img" aria-label="Score mix">${MIXK.map(([k,col])=>N.mix[k]?`<i style="flex:${N.mix[k]} 0 0;background:${col}"></i>`:"").join("")}</div>`+
+      `<div class="rcmixl">${MIXK.filter(([k])=>N.mix[k]).map(([k,col,one,many])=>`<span><b style="color:${k==="p"?"#fff":col}">${N.mix[k]}</b> ${N.mix[k]===1?one:many}</span>`).join("")}</div>`+
+      (rows.length?`<div class="awards nums">${rows.map(([l,v,s])=>`<div class="aw"><small>${esc(l)}</small><b>${esc(v)}</b>${s?`<span>${esc(s)}</span>`:""}</div>`).join("")}</div>`:"");}
+  // more than one player: a small table, one column each
+  const labels=[...new Set(NS.flatMap(N=>numRows(N).map(x=>x[0])))],val=(N,l)=>{const x=numRows(N).find(y=>y[0]===l);return x?x[1]:"–"};
+  const rows=[["Birdies or better",N=>N.mix.e+N.mix.b],["Pars",N=>N.mix.p],["Bogeys",N=>N.mix.o],["Doubles or worse",N=>N.mix.d],...labels.map(l=>[l,N=>val(N,l)])];
+  return `<div class="rcnt" style="grid-template-columns:minmax(120px,1.5fr) repeat(${D.P.length},minmax(0,1fr))"><span></span>${D.P.map(p=>`<span class="h" style="color:${RCOL[p.j%4]}">${esc(p.name)}</span>`).join("")}`+
+    rows.map(([l,f])=>`<span>${esc(l)}</span>${NS.map(N=>`<span class="v num">${esc(String(f(N)))}</span>`).join("")}`).join("")+`</div>`;
+}
+// The discs thrown this round: how far each one went, against that disc's usual, and where it finished
+function recapDiscRows(r,D,p){
+  const mine=D.T.filter(t=>t.p===p.name&&t.disc);if(!mine.length)return{rows:[],mine};
+  const usual=Object.fromEntries(discStats(allThrows().filter(t=>t.p===p.name&&t.round!==r.id&&t.disc)).map(x=>[x.name,x]));
+  const rows=discStats(mine).map(x=>{const u=usual[x.name],diff=u&&u.flights>=3&&u.avg!=null&&x.avg!=null?Math.round(x.avg-u.avg):null;
+    return{...x,d:x.disc||{name:x.name,id:x.name},diff,words:[x.flights?`${x.flights} throw${x.flights>1?"s":""}`:"",x.avg!=null?`avg ${Math.round(x.avg)}′`:"",x.max!=null&&x.flights>1?`longest ${x.max}′`:"",diff!=null&&Math.abs(diff)>=5?`${Math.abs(diff)}′ ${diff>0?"longer":"shorter"} than usual`:"",x.side!=null?driftWord(x.side):"",x.putts?`putts ${x.made} of ${x.putts}`:""].filter(Boolean)}});
+  return{rows,mine};
+}
+function recapDiscsHTML(r,D){
+  let h="";
+  for(const p of D.P){const {rows,mine}=recapDiscRows(r,D,p);if(!rows.length)continue;const mx=Math.max(1,...rows.map(x=>x.max||0));
+    h+=(D.P.length>1?`<div class="rcwho" style="color:${RCOL[p.j%4]}">${esc(p.name)}</div>`:"")+rows.map(x=>`<div class="rcdisc"><span class="dpic">${discSVG(x.d,{small:true})}</span><div><b>${esc(x.name)}</b>${x.d.type?` <small>${esc(x.d.type)}</small>`:""}${flNums(x.d)?` <small class="num">${esc(flNums(x.d))}</small>`:""}`+
+      (x.avg!=null?`<span class="bar"><i style="width:${x.avg/mx*100}%;background:${discColor(x.d)}"></i><i class="mx" style="left:calc(${x.max/mx*100}% - 2px)"></i></span>`:"")+`<small>${esc(x.words.join(" · "))}</small></div></div>`).join("");
+    if(mine.some(t=>t.side!=null&&t.kind!=="putt"&&t.ft>0))h+=`<div class="rcflight">${flightSVG(rows,mine,360,250)}</div><div class="rcsub" style="margin-top:6px">Each dot is where a throw landed, seen from the tee: left or right of the line to the basket, and how far. The dashed curve is the flight the numbers on the disc predict.</div>`}
+  return h;
 }
 function recapAwards(r,D){
   const {T,P,pars,order}=D,A=[],ok=t=>t.acc==null||t.acc<=50;
@@ -2084,23 +2249,31 @@ function recapAwards(r,D){
   if(best&&best.d<0)A.push([best.p.scores[best.i]===1?"🏆":"🐦",best.p.scores[best.i]===1?"ACE!":"Best hole",scoreWord(best.d)[0].toUpperCase()+scoreWord(best.d).slice(1),`${best.p.name} on #${best.i+1}`]);
   const birds=P.map(p=>[p,order.filter(i=>p.scores[i]&&p.scores[i]<pars[i]).length]).sort((a,b)=>b[1]-a[1]);
   if(birds[0]&&birds[0][1]>1)A.push(["🐦","Birdie machine",`${birds[0][1]} birdies`,birds[0][0].name]);
+  const lp=T.filter(t=>t.kind==="putt"&&t.made&&t.before>=15).sort((a,b)=>b.before-a.before)[0];
+  if(lp)A.push(["🧲","Longest putt",`${lp.before}′`,`${lp.p} on #${lp.h+1}${lp.disc?" · "+lp.disc:""}`]);
   const pu=P.map(p=>{const L=T.filter(t=>t.p===p.name&&t.kind==="putt"&&t.circle==="C1");return[p,L.filter(t=>t.made).length,L.length]}).filter(x=>x[2]>=2).sort((a,b)=>b[1]/b[2]-a[1]/a[2])[0];
   if(pu)A.push(["🥏","Best putter",`${Math.round(100*pu[1]/pu[2])}% C1`,`${pu[0].name} · ${pu[1]} of ${pu[2]}`]);
+  // the longest run of holes at par or better
+  let hot=null;for(const p of P){let run=[];for(const i of order){const s=p.scores[i];if(s&&s<=pars[i])run.push(i);else run=[];if(run.length>=3&&(!hot||run.length>hot.n))hot={p,n:run.length,a:run[0],b:i}}}
+  if(hot)A.push(["🔥","Hot streak",`${hot.n} holes`,`${hot.p.name} · par or better, #${hot.a+1} to #${hot.b+1}`]);
+  const use={};for(const t of T)if(t.disc)use[t.p+"|"+t.disc]=(use[t.p+"|"+t.disc]||0)+1;
+  const wh=Object.entries(use).sort((a,b)=>b[1]-a[1])[0];
+  if(wh&&wh[1]>=3)A.push(["🎒","Workhorse disc",wh[0].split("|")[1],`${wh[1]} throws${P.length>1?" · "+wh[0].split("|")[0]:""}`]);
   if(P.length>1){const sd=P.map(p=>{const v=order.map(i=>(p.scores[i]||0)-pars[i]),m=sum(v)/v.length;return[p,Math.sqrt(sum(v.map(x=>(x-m)**2))/v.length)]}).sort((a,b)=>a[1]-b[1])[0];
     A.push(["🧊","Steady hands",`±${sd[1].toFixed(1)}`,`${sd[0].name}, steadiest hole to hole`])}
   if(worst&&worst.d>0)A.push(["😬","The one that got away",`${worst.p.scores[worst.i]} on a par ${pars[worst.i]}`,`${worst.p.name} on #${worst.i+1}`]);
-  const miles=sum(T.filter(t=>!t.made&&ok(t)).map(t=>t.ft||0));if(miles>0)A.push(["📏","Distance thrown",miles>=5280?(miles/5280).toFixed(2)+" mi":Math.round(miles).toLocaleString()+"′",`by the whole group`]);
+  const miles=sum(T.filter(t=>!t.made&&ok(t)).map(t=>t.ft||0));if(miles>0)A.push(["📏","Distance thrown",miles>=5280?(miles/5280).toFixed(2)+" mi":Math.round(miles).toLocaleString()+"′",P.length>1?`by the whole group`:`${T.length} throws marked`]);
   return A;
 }
-let recapRound=null;
 function openRecap(r){
-  recapRound=r;const D=recapData(r),{P,order,pars,T}=D,sorted=P.slice().sort((a,b)=>a.tot-b.tot),c=COURSES[r.course];
+  recapRound=r;recapHole=null;const D=recapData(r),{P,order,pars,T}=D,sorted=P.slice().sort((a,b)=>a.tot-b.tot),c=COURSES[r.course];
   const tie=P.length>1&&sorted[0].tot===sorted[1].tot,win=sorted[0];
   const pb=P.length===1&&rounds.filter(x=>x!==r&&x.course===r.course&&layoutKey(x)===layoutKey(r)).every(x=>{const q=x.players.find(y=>y.name===win.name);return !q||relOf(x,q)>win.rel});
   let h=`<div class="rcsub">${esc(r.courseName||c&&c.name||"")} · ${esc(r.date)} · ${order.length} holes${r.level==="adv"?" · Advanced":""}</div>`;
   h+=`<div class="win"><small>${P.length>1?(tie?"🤝 Tie":"🏆 Winner"):pb?"🏆 Personal best":"Your round"}</small><b>${tie?esc(sorted.filter(p=>p.tot===win.tot).map(p=>p.name).join(" & ")):esc(win.name)} ${fmt(win.rel)}</b><span>${win.tot} strokes${P.length>1&&!tie?` · won by ${sorted[1].tot-win.tot}`:""}</span></div>`;
   h+=`<h3>Scorecard</h3>`+sorted.map(p=>`<div class="prow" style="--pc:${RCOL[p.j%4]}"><span class="nm">${esc(p.name)}</span><span class="strip">${order.map(i=>{const d=(p.scores[i]||0)-pars[i];return `<i style="background:${scoreCol(d)}" title="#${i+1}: ${p.scores[i]} (${scoreWord(d)})">${p.scores[i]||""}</i>`}).join("")}</span><span class="tot">${fmt(p.rel)}<small>${p.tot}</small></span></div>`).join("")+
     `<div class="rcsub" style="margin-top:6px"><span style="color:#3FA7DD">■</span> eagle+ <span style="color:#72AE5A">■</span> birdie <span style="opacity:.5">■</span> par <span style="color:#fa6e00">■</span> bogey <span style="color:#dc3c3d">■</span> double+</div>`;
+  h+=`<h3>By the numbers</h3><div id="rcnums">${recapNumbersHTML(D)}</div>`;
   if(r.ghost){const G=r.ghost,lines=P.map(p=>{let me=0,gh=0,n=0;D.order.forEach(i=>{if(p.scores[i]&&G.sc[i]){me+=p.scores[i]-pars[i];gh+=G.sc[i]-(G.par[i]||pars[i]);n++}});return{p,d:me-gh,n,gh}});
     h+=`<h3>⚔️ Challenge vs ${esc(G.n)}'s ghost</h3>`+lines.map(l=>`<div class="prow" style="--pc:${RCOL[l.p.j%4]}"><span class="nm">${esc(l.p.name)}</span><span>${l.d<0?`🏆 beat ${esc(G.n)} by ${-l.d}`:l.d>0?`${esc(G.n)} wins by ${l.d}`:"🤝 tied"}${(()=>{const S=stakeOf(G.sk);if(!S||S[0]==="brag"||!l.d)return "";
       if(S[0]==="disc")return l.d<0?`<br><b>🥏 ${esc(l.p.name)} wins ${esc(G.n)}'s ${esc(S[3])}!</b>`:`<br><b>🥏 ${esc(G.n)} keeps the ${esc(S[3])}.</b>`;
@@ -2108,7 +2281,14 @@ function openRecap(r){
       `<div class="rcsub" style="margin-top:6px">Compared against par on the ${lines[0]?lines[0].n:0} holes you both played${G.d?` (${esc(G.d)})`:""}. Tap ⚔️ Challenge to send your score back.</div>`}
   const GS=gameState(r.players,pars,order,r.game);
   if(GS)h+=`<h3>🎲 ${GS.title}</h3><div class="prow" style="display:block"><div>${GS.line}</div>${GS.sub?`<div class="rcsub">${GS.sub}</div>`:""}</div>`;
-  h+=`<h3>The race</h3>${raceSVG(r,D)}`;
+  // the map: every marked throw over the aerial photo, with a button for each hole
+  const hasMap=T.some(t=>t.from&&t.to)&&!!recapGeo(r,D);
+  if(hasMap){const K=recapColors(r,D),withT=new Set(T.filter(t=>t.from&&t.to).map(t=>t.h));
+    h+=`<h3>Every throw, on the map</h3><div class="rcmapbox" id="rcmap"></div>`+
+      `<div class="rclegend">${K.legend.map(([n,col])=>`<span><i style="background:${col}"></i>${esc(n)}</span>`).join("")}<span><i style="background:#fa6e00"></i>basket</span></div>`+
+      `<div class="rcholes" id="rcholes" role="group" aria-label="Zoom the map to a hole"><button type="button" data-rch="all" aria-pressed="true">Whole round</button>${order.filter(i=>withT.has(i)).map(i=>`<button type="button" data-rch="${i}" aria-pressed="false" aria-label="Hole ${i+1}">${i+1}</button>`).join("")}</div><div class="rchole" id="rchole"></div>`}
+  const DH=recapDiscsHTML(r,D);if(DH)h+=`<h3>Discs this round</h3>${DH}`;
+  h+=`<h3>${P.length>1?"The race":"How the round went"}</h3>${raceSVG(r,D)}`;
   const RF=roundFacts(r);if(RF.length)h+=`<h3>Round facts</h3><div class="awards">${RF.map(([e,v,l])=>`<div class="aw"><span class="e">${e}</span><small>${esc(l)}</small><b>${esc(v)}</b></div>`).join("")}</div>`;
   const A=recapAwards(r,D);if(A.length)h+=`<h3>Awards</h3><div class="awards">${A.map(([e,l,v,s])=>`<div class="aw"><span class="e">${e}</span><small>${esc(l)}</small><b>${esc(v)}</b><span>${esc(s)}</span></div>`).join("")}</div>`;
   // strokes gained by player for this round, against everyone's history
@@ -2116,41 +2296,141 @@ function openRecap(r){
   if(withT.length&&allThrows().length>=25){const E=sgModel(allThrows()),cats=["Driving","Approach","C1 putting","C2 putting"];
     h+=`<h3>Strokes gained this round</h3><div class="sgt"><div><span></span>${cats.map(c=>`<span style="font-weight:500;opacity:.75;font-size:11px">${c}</span>`).join("")}</div>`+
       withT.map(p=>{const g=strokesGained(T.filter(t=>t.p===p.name),E);return `<div><b style="color:${RCOL[p.j%4]}">${esc(p.name)}</b>${cats.map(c=>{const v=g[c]?g[c].sum:null;return `<span style="background:${v==null?"transparent":v>=0?"rgba(114,174,90,.35)":"rgba(220,60,61,.35)"}">${v==null?"–":(v>0?"+":"")+v.toFixed(1)}</span>`}).join("")}</div>`}).join("")+`</div><div class="rcsub" style="margin-top:4px">Green = better than usual, red = worse. Compared with all the throws on this phone.</div>`}
-  const map=recapMap(r,D);if(map)h+=`<h3>Every throw</h3>${map}`;
-  else if(!T.length)h+=`<div class="rcsub" style="margin-top:16px">Tip: mark throws next round (▶ Play mode) to unlock longest drive, closest to the pin, putting, strokes gained and the throw map.</div>`;
+  if(!T.length)h+=`<div class="rcsub" style="margin-top:16px">Tip: mark throws next round (▶ Play mode) to unlock the throw map on an aerial photo, how far each disc flew, putting numbers and strokes gained.</div>`;
   h+=`<div class="rcsub" style="margin-top:18px">💡 Something you wish this recap showed? <a href="#" data-openideas style="color:#8fd27a">Tell me</a> and I'll try to add it.</div>`;
+  h+=`<button type="button" class="rcdel" data-rcdel>🗑 Delete this round</button>`;
   $("rcbody").innerHTML=h+`<div style="height:10px"></div>`;
+  if(hasMap)paintRecapMap();
   if(!$("recap").open)$("recap").showModal();$("recap").scrollTop=0;
 }
 $("rcclose").onclick=$("rcdone").onclick=()=>$("recap").close();
-// Share recap: a tall 1080x1920 image (fits Instagram stories and texts)
+$("rcbody").addEventListener("click",e=>{
+  const hb=e.target.closest("[data-rch]");
+  if(hb&&$("rcmap")){const v=hb.dataset.rch;recapHole=v==="all"||String(recapHole)===v?null:+v;paintRecapMap();
+    const cur=$("rcholes").querySelector('[aria-pressed="true"]');if(cur&&hb.closest("svg"))cur.scrollIntoView({block:"nearest",inline:"center"});return}
+  const del=e.target.closest("[data-rcdel]");if(!del||!recapRound)return;
+  if(del.dataset.arm!=="1"){del.dataset.arm="1";del.textContent="Tap again to delete this round";setTimeout(()=>{if(del.isConnected){del.dataset.arm="";del.textContent="🗑 Delete this round"}},3500);return}
+  const id=recapRound.id;$("recap").close();deleteRound(id,$("rndd").open?$("rndd"):null);
+});
+// ---------- Share recap: one tall picture that carries the whole round ----------
+// It is drawn section by section, top to bottom, and then cut off right under the last section,
+// so a round with a lot of data makes a long picture and a score-only round a short one. Never an empty half.
+async function discDot(g,d,cx,cy,R){ // a disc seen from above: its photo if it has one, otherwise its colour
+  const c=discColor(d),hex=/^#[0-9a-f]{6}$/i.test(c)?c:"#1F78B4",ph=discPhotos[d.id];
+  g.save();g.beginPath();g.arc(cx,cy,R,0,7);g.fillStyle=shade(hex,-.3);g.fill();
+  let drawn=false;
+  if(ph)try{const im=await loadImg(ph),m=Math.min(im.width,im.height);g.save();g.beginPath();g.arc(cx,cy,R*.94,0,7);g.clip();g.drawImage(im,(im.width-m)/2,(im.height-m)/2,m,m,cx-R,cy-R,2*R,2*R);g.restore();drawn=true}catch{}
+  if(!drawn){const gr=g.createRadialGradient(cx-R*.25,cy-R*.35,R*.1,cx,cy,R);gr.addColorStop(0,shade(hex,.35));gr.addColorStop(.7,hex);gr.addColorStop(1,shade(hex,-.2));
+    g.beginPath();g.arc(cx,cy,R*.9,0,7);g.fillStyle=gr;g.fill();g.strokeStyle=isLight(hex)?"rgba(11,65,107,.22)":"rgba(255,255,255,.22)";g.lineWidth=2;g.beginPath();g.arc(cx,cy,R*.62,0,7);g.stroke()}
+  g.restore();
+}
+async function recapMapCanvas(g,r,D,x,y,w){ // the throw map, drawn straight onto the picture. Returns its height (0 = nothing to draw).
+  const G=recapGeo(r,D,null);if(!G||!G.ts.length)return 0;
+  const [bx,by,bw,bh]=G.box,h=Math.round(w*bh/bw),k=w/bw,X=p=>x+(p[0]-bx)*k,Y=p=>y+(p[1]-by)*k,K=recapColors(r,D);
+  const AV=await tilesSettle(()=>aerialTiles(G.box,G.o,bw/360,0,42,true));
+  g.save();g.beginPath();g.roundRect(x,y,w,h,26);g.clip();g.fillStyle="#0d4470";g.fillRect(x,y,w,h);
+  let n=0;for(const t of AV.list){if(!t.safe)continue;try{const im=await loadImg(t.url);g.drawImage(im,x+(t.x-bx)*k,y+(t.y-by)*k,t.w*k+1,t.h*k+1);n++}catch{}}
+  if(n){g.fillStyle="rgba(8,47,78,.26)";g.fillRect(x,y,w,h)}
+  g.lineCap="round";
+  for(const s of G.H){const T=s.tee&&toXY(s.tee,G.o),B=s.basket&&toXY(s.basket,G.o);
+    if(T&&B){g.setLineDash([10,10]);g.strokeStyle="rgba(255,255,255,.5)";g.lineWidth=3;g.beginPath();g.moveTo(X(T),Y(T));g.lineTo(X(B),Y(B));g.stroke();g.setLineDash([])}
+    if(T){g.fillStyle="#e3e7ea";g.strokeStyle="#0B416B";g.lineWidth=2;g.beginPath();g.roundRect(X(T)-12,Y(T)-7,24,14,3);g.fill();g.stroke()}}
+  for(const t of G.ts){const F=toXY(t.from,G.o),Q=toXY(t.to,G.o),col=K.col(t),halo=haloOf(col);
+    g.globalAlpha=.8;g.strokeStyle=halo;g.lineWidth=10;g.beginPath();g.moveTo(X(F),Y(F));g.lineTo(X(Q),Y(Q));g.stroke();g.globalAlpha=1;
+    g.strokeStyle=col;g.lineWidth=5.5;g.beginPath();g.moveTo(X(F),Y(F));g.lineTo(X(Q),Y(Q));g.stroke();
+    if(!t.made){g.fillStyle=col;g.strokeStyle=halo;g.lineWidth=2;g.beginPath();g.arc(X(Q),Y(Q),7.5,0,7);g.fill();g.stroke()}}
+  for(const s of G.H){if(!s.basket)continue;const B=toXY(s.basket,G.o);g.fillStyle="#fa6e00";g.strokeStyle="#fff";g.lineWidth=3;g.beginPath();g.arc(X(B),Y(B),17,0,7);g.fill();g.stroke();
+    g.fillStyle="#fff";g.font="800 19px Montserrat, sans-serif";g.textAlign="center";g.fillText(String(s.i+1),X(B),Y(B)+7)}
+  g.textAlign="left";
+  if(n){g.font="500 18px system-ui, sans-serif";g.fillStyle="rgba(255,255,255,.85)";g.textAlign="right";g.fillText("Imagery: USGS",x+w-14,y+h-14);g.textAlign="left"}
+  g.restore();return h;
+}
+async function recapPicture(r){
+  const D=recapData(r),{P,order,pars,T}=D,sorted=P.slice().sort((a,b)=>a.tot-b.tot),W=1080,M=70,IW=W-2*M;
+  const cv=document.createElement("canvas");cv.width=W;cv.height=5200;const g=cv.getContext("2d");
+  await document.fonts.load("800 40px Montserrat").catch(()=>{});
+  const SYS="system-ui, sans-serif",MONT="Montserrat, sans-serif",DIM="rgba(255,255,255,.72)";
+  const txt=(s,x,y,font,col,align="left",maxW=0)=>{g.font=font;g.fillStyle=col;g.textAlign=align;s=String(s);if(maxW)while(s.length>2&&g.measureText(s).width>maxW)s=s.slice(0,-2).trimEnd()+"…";g.fillText(s,x,y);g.textAlign="left"};
+  const box=(x,y,w,h,rad,fill)=>{g.fillStyle=fill;g.beginPath();g.roundRect(x,y,w,h,rad);g.fill()};
+  const head=(s,y)=>txt(s.toUpperCase(),M,y,`700 26px ${SYS}`,DIM);
+  // ---- header ----
+  txt("Chain",M,120,`800 56px ${MONT}`,"#fff");txt("Gang",M+g.measureText("Chain ").width,120,`800 56px ${MONT}`,"#72AE5A");
+  txt(`Round recap · ${r.courseName||""}`,M,170,`500 30px ${SYS}`,DIM,"left",IW);txt(`${r.date} · ${order.length} holes${T.length?` · ${T.length} throws tracked`:""}`,M,212,`500 30px ${SYS}`,DIM);
+  // ---- winner ----
+  const tie=P.length>1&&sorted[0].tot===sorted[1].tot,w0=sorted[0];
+  {const wg=g.createLinearGradient(M,250,W-M,250);wg.addColorStop(0,"rgba(255,215,106,.32)");wg.addColorStop(1,"rgba(242,169,59,.12)");g.fillStyle=wg;g.beginPath();g.roundRect(M,250,IW,170,28);g.fill();g.strokeStyle="#F2A93B";g.lineWidth=4;g.stroke();
+    txt(P.length>1?(tie?"🤝 TIE":"🏆 WINNER"):"🏁 FINAL",M+34,300,`700 26px ${SYS}`,"#FFD76A");
+    txt(`${tie?sorted.filter(p=>p.tot===w0.tot).map(p=>p.name).join(" & "):w0.name}  ${fmt(w0.rel)}`,M+34,380,`800 70px ${MONT}`,"#fff","left",IW-260);
+    txt(`${w0.tot} strokes`,W-M-34,380,`600 34px ${SYS}`,"rgba(255,255,255,.85)","right")}
+  let y=470;
+  // ---- scorecard: one strip per player, the score written in each box ----
+  for(const p of sorted){txt(p.name,M,y+30,`700 34px ${SYS}`,RCOL[p.j%4],"left",IW-330);txt(`${fmt(p.rel)} (${p.tot})`,W-M,y+32,`800 40px ${MONT}`,"#fff","right");
+    const gap=order.length>24?3:5,sw=Math.min(50,(IW-gap*(order.length-1))/order.length),fs=Math.round(Math.min(26,sw*.62));
+    order.forEach((i,k)=>{const d=(p.scores[i]||0)-pars[i],x=M+k*(sw+gap);box(x,y+52,sw,48,7,scoreCol(d));if(p.scores[i])txt(p.scores[i],x+sw/2,y+52+24+fs*.36,`800 ${fs}px ${MONT}`,d===0?"#fff":"#082f4e","center")});y+=132}
+  y+=18;
+  // ---- by the numbers ----
+  const NS=P.map(p=>recapNumbers(D,p));
+  head("By the numbers",y+26);y+=46;
+  if(P.length===1){const N=NS[0],K=MIXK.filter(([k])=>N.mix[k]),cw=(IW-12*(K.length-1))/Math.max(1,K.length);
+    K.forEach(([k,col,one,many],q)=>{const x=M+q*(cw+12);box(x,y,cw,104,20,"rgba(255,255,255,.08)");box(x,y,cw,10,5,col);
+      txt(N.mix[k],x+cw/2,y+64,`800 48px ${MONT}`,"#fff","center");txt(N.mix[k]===1?one:many,x+cw/2,y+92,`600 20px ${SYS}`,DIM,"center",cw-12)});
+    if(K.length)y+=122;
+    const rows=numRows(N).slice(0,T.length?6:3),tw=(IW-2*14)/3;
+    rows.forEach(([l,v,s],q)=>{const x=M+(q%3)*(tw+14),yy=y+Math.floor(q/3)*134;box(x,yy,tw,120,20,"rgba(255,255,255,.08)");
+      txt(l.toUpperCase(),x+18,yy+34,`600 19px ${SYS}`,DIM,"left",tw-30);txt(v,x+18,yy+80,`800 44px ${MONT}`,"#fff","left",tw-30);if(s)txt(s,x+18,yy+106,`500 18px ${SYS}`,"rgba(255,255,255,.8)","left",tw-30)});
+    y+=Math.ceil(rows.length/3)*134+8}
+  else{const labels=[...new Set(NS.flatMap(N=>numRows(N).map(x=>x[0])))].slice(0,5),val=(N,l)=>{const x=numRows(N).find(q=>q[0]===l);return x?x[1]:"–"};
+    const rows=[["Birdies or better",N=>N.mix.e+N.mix.b],["Pars",N=>N.mix.p],["Bogeys or worse",N=>N.mix.o+N.mix.d],...labels.map(l=>[l,N=>val(N,l)])],c0=330,cw=(IW-c0)/P.length;
+    P.forEach((p,q)=>txt(p.name,M+c0+q*cw+cw/2,y+30,`800 28px ${MONT}`,RCOL[p.j%4],"center",cw-10));y+=46;
+    rows.forEach(([l,f],k)=>{if(k%2===0)box(M,y,IW,50,10,"rgba(255,255,255,.06)");txt(l,M+16,y+34,`500 26px ${SYS}`,"rgba(255,255,255,.85)","left",c0-20);
+      NS.forEach((N,q)=>txt(f(N),M+c0+q*cw+cw/2,y+35,`800 28px ${MONT}`,"#fff","center",cw-10));y+=50});y+=18}
+  // ---- every throw on the aerial photo ----
+  {const mh=await recapMapCanvas(g,r,D,M,y+46,IW);
+    if(mh){head("Every throw, on the map",y+26);y+=46+mh+14;
+      const K=recapColors(r,D);let x=M;for(const [n,col] of [...K.legend.slice(0,7),["basket","#fa6e00"]]){g.font=`600 22px ${SYS}`;const tw=g.measureText(n).width+44;if(x+tw>W-M){x=M;y+=34}
+        g.fillStyle=col;g.beginPath();g.arc(x+9,y+12,9,0,7);g.fill();g.strokeStyle="rgba(255,255,255,.7)";g.lineWidth=1.5;g.stroke();txt(n,x+26,y+20,`600 22px ${SYS}`,"rgba(255,255,255,.88)");x+=tw}
+      y+=52}}
+  // ---- the discs ----
+  {const all=P.flatMap(p=>recapDiscRows(r,D,p).rows.map(x=>({...x,who:p.name}))).sort((a,b)=>(b.avg??-1)-(a.avg??-1)).slice(0,4); // longest flyers first, the putter last
+    if(all.length){head("Discs this round",y+26);y+=46;
+      for(const x of all){box(M,y,IW,96,20,"rgba(255,255,255,.08)");await discDot(g,x.d,M+52,y+48,36);
+        const big=x.avg!=null?Math.round(x.avg)+"′":x.putts?`${x.made}/${x.putts}`:"";
+        txt(x.name+(P.length>1?` · ${x.who}`:""),M+104,y+42,`800 30px ${MONT}`,"#fff","left",IW-330);
+        txt(x.words.filter(s=>!/^avg /.test(s)).join(" · "),M+104,y+76,`500 21px ${SYS}`,"rgba(255,255,255,.82)","left",IW-330);
+        if(big){txt(big,W-M-20,y+52,`800 44px ${MONT}`,"#fff","right");txt(x.avg!=null?"average":"putts made",W-M-20,y+78,`600 18px ${SYS}`,DIM,"right")}
+        y+=106}
+      y+=12}}
+  // ---- the race ----
+  {const rh=P.length>1?300:240,svgTxt=raceSVG(r,D,IW,rh,2.2).replace("<svg ",`<svg xmlns="http://www.w3.org/2000/svg" width="${IW}" height="${rh}" `),u=URL.createObjectURL(new Blob([svgTxt],{type:"image/svg+xml"}));
+    head(P.length>1?"The race":"How the round went",y+26);try{g.drawImage(await loadImg(u),M,y+44,IW,rh)}catch{}URL.revokeObjectURL(u);y+=44+rh+26}
+  // ---- awards ----
+  {const told=P.length===1?["Longest drive","Longest putt","Distance thrown"]:[]; // already in "By the numbers" above
+    const A=recapAwards(r,D).filter(a=>!told.includes(a[1])).slice(0,T.length?4:6);
+    if(A.length){head("Awards",y+26);y+=46;
+      A.forEach(([e,l,v,s2],k)=>{const x=M+(k%2)*480,yy=y+Math.floor(k/2)*170;box(x,yy,460,154,24,"rgba(255,255,255,.08)");
+        txt(e,x+22,yy+62,`44px ${SYS}`,"#fff");txt(l.toUpperCase(),x+90,yy+44,`600 21px ${SYS}`,DIM,"left",350);txt(v,x+90,yy+92,`800 40px ${MONT}`,"#fff","left",350);txt(s2,x+90,yy+128,`500 23px ${SYS}`,"rgba(255,255,255,.8)","left",350)});
+      y+=Math.ceil(A.length/2)*170+10}}
+  // ---- footer: scan to try it ----
+  {const fh=210;box(M,y,IW,fh,28,"rgba(255,255,255,.1)");
+    let qr=false;try{await loadScript("lib/qrcode.js");const q=qrcode(0,"M");q.addData(APP_URL);q.make();const n=q.getModuleCount(),px=Math.floor(150/n),s=px*n,qx=M+30+Math.round((158-s)/2),qy=y+26+Math.round((158-s)/2);
+      box(M+24,y+20,170,170,16,"#fff");g.fillStyle="#0B416B";for(let a=0;a<n;a++)for(let b=0;b<n;b++)if(q.isDark(a,b))g.fillRect(qx+b*px,qy+a*px,px,px);qr=true}catch{}
+    const tx=qr?M+224:M+30;
+    txt("Track your own round",tx,y+62,`800 38px ${MONT}`,"#fff","left",W-M-tx-20);txt("Free scorecard that maps every throw.",tx,y+102,`500 25px ${SYS}`,"rgba(255,255,255,.85)","left",W-M-tx-20);
+    txt(APP_NAME,tx,y+146,`700 28px ${SYS}`,"#8fd27a","left",W-M-tx-20);txt("Powered by DANalytics",tx,y+184,`700 22px ${MONT}`,DIM);y+=fh+50}
+  // ---- cut to length, and paint the background behind everything ----
+  const H=Math.min(cv.height,Math.round(y)),out=document.createElement("canvas");out.width=W;out.height=H;const o=out.getContext("2d");
+  const bg=o.createLinearGradient(0,0,0,H);bg.addColorStop(0,"#0F4F7C");bg.addColorStop(1,"#082f4e");o.fillStyle=bg;o.fillRect(0,0,W,H);o.fillStyle="#72AE5A";o.fillRect(0,0,W,14);
+  o.drawImage(cv,0,0,W,H,0,0,W,H);
+  return new Promise(ok=>out.toBlob(ok,"image/png"));
+}
 $("rcshare").onclick=async()=>{
-  const r=recapRound;if(!r)return;const D=recapData(r),{P,order,pars}=D,sorted=P.slice().sort((a,b)=>a.tot-b.tot),A=recapAwards(r,D).slice(0,6);
-  const W=1080,H=1920,cv=document.createElement("canvas");cv.width=W;cv.height=H;const g=cv.getContext("2d");await document.fonts.load("800 40px Montserrat").catch(()=>{});
-  const bg=g.createLinearGradient(0,0,0,H);bg.addColorStop(0,"#0F4F7C");bg.addColorStop(1,"#082f4e");g.fillStyle=bg;g.fillRect(0,0,W,H);g.fillStyle="#72AE5A";g.fillRect(0,0,W,14);
-  g.font="800 56px Montserrat, sans-serif";g.fillStyle="#fff";g.fillText("Chain",70,120);g.fillStyle="#72AE5A";g.fillText("Gang",70+g.measureText("Chain ").width,120);
-  g.font="500 30px system-ui, sans-serif";g.fillStyle="rgba(255,255,255,.75)";g.fillText(`Round recap · ${r.courseName||""}`.slice(0,58),70,170);g.fillText(`${r.date} · ${order.length} holes`,70,212);
-  // winner
-  const tie=P.length>1&&sorted[0].tot===sorted[1].tot,w=sorted[0];
-  const wg=g.createLinearGradient(70,250,1010,250);wg.addColorStop(0,"rgba(255,215,106,.32)");wg.addColorStop(1,"rgba(242,169,59,.12)");g.fillStyle=wg;g.beginPath();g.roundRect(70,250,940,170,28);g.fill();g.strokeStyle="#F2A93B";g.lineWidth=4;g.stroke();
-  g.fillStyle="#FFD76A";g.font="700 26px system-ui, sans-serif";g.fillText(P.length>1?(tie?"🤝 TIE":"🏆 WINNER"):"🏁 FINAL",104,300);
-  g.fillStyle="#fff";g.font="800 70px Montserrat, sans-serif";g.fillText(`${tie?sorted.filter(p=>p.tot===w.tot).map(p=>p.name).join(" & "):w.name}  ${fmt(w.rel)}`.slice(0,24),104,380);
-  // scores with strips
-  let y=480;g.font="700 34px system-ui, sans-serif";
-  for(const p of sorted){g.fillStyle=RCOL[p.j%4];g.fillText(p.name.slice(0,12),70,y+30);g.fillStyle="#fff";g.font="800 40px Montserrat, sans-serif";g.textAlign="right";g.fillText(`${fmt(p.rel)} (${p.tot})`,1010,y+32);g.textAlign="left";g.font="700 34px system-ui, sans-serif";
-    const sw=Math.min(44,(940-6*(order.length-1))/order.length);order.forEach((i,k)=>{g.fillStyle=scoreCol((p.scores[i]||0)-pars[i]);g.beginPath();g.roundRect(70+k*(sw+6),y+52,sw,40,7);g.fill()});y+=130}
-  // race chart
-  const svgTxt=raceSVG(r,D,940,300,2.2).replace("<svg ",'<svg xmlns="http://www.w3.org/2000/svg" width="940" height="300" ');
-  const im=new Image(),u=URL.createObjectURL(new Blob([svgTxt],{type:"image/svg+xml"}));await new Promise(ok=>{im.onload=ok;im.onerror=ok;im.src=u});
-  g.fillStyle="rgba(255,255,255,.75)";g.font="600 28px system-ui, sans-serif";g.fillText("THE RACE",70,y+30);g.drawImage(im,70,y+45,940,300);URL.revokeObjectURL(u);y+=370;
-  // awards grid
-  A.forEach(([e,l,v,s2],k)=>{const x=70+(k%2)*480,yy=y+Math.floor(k/2)*190;g.fillStyle="rgba(255,255,255,.08)";g.beginPath();g.roundRect(x,yy,460,170,24);g.fill();
-    g.font="44px system-ui, sans-serif";g.fillStyle="#fff";g.fillText(e,x+24,yy+62);g.font="600 22px system-ui, sans-serif";g.fillStyle="rgba(255,255,255,.7)";g.fillText(l.toUpperCase(),x+90,yy+50);
-    g.font="800 42px Montserrat, sans-serif";g.fillStyle="#fff";g.fillText(String(v).slice(0,16),x+90,yy+100);g.font="500 24px system-ui, sans-serif";g.fillStyle="rgba(255,255,255,.8)";g.fillText(String(s2).slice(0,30),x+90,yy+138)});
-  g.font="600 28px system-ui, sans-serif";g.fillStyle="rgba(255,255,255,.75)";g.fillText("chaingang.danalytics.tech",70,H-60);g.textAlign="right";g.fillStyle="#72AE5A";g.font="700 26px Montserrat, sans-serif";g.fillText("Powered by DANalytics",W-70,H-60);g.textAlign="left";
-  const blob=await new Promise(ok=>cv.toBlob(ok,"image/png")),fname=`chain-gang-recap-${r.date}.png`,file=new File([blob],fname,{type:"image/png"});
-  try{if(navigator.canShare&&navigator.canShare({files:[file]})&&matchMedia("(pointer:coarse)").matches){await navigator.share({files:[file],title:"Our round",text:"Round recap from Chain Gang, the free disc golf scorecard"});return}}catch(err){if(err&&err.name==="AbortError")return}
-  const a=document.createElement("a");a.href=URL.createObjectURL(file);a.download=fname;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  const r=recapRound;if(!r)return;const b=$("rcshare"),was=b.textContent;b.disabled=true;b.textContent="Making the picture…";
+  try{
+    const blob=await recapPicture(r),fname=`chain-gang-recap-${r.date}.png`,file=new File([blob],fname,{type:"image/png"});
+    try{if(navigator.canShare&&navigator.canShare({files:[file]})&&matchMedia("(pointer:coarse)").matches){await navigator.share({files:[file],title:"Our round",text:"Round recap from Chain Gang, the free disc golf scorecard"});return}}catch(err){if(err&&err.name==="AbortError")return}
+    const a=document.createElement("a");a.href=URL.createObjectURL(file);a.download=fname;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  }catch(err){oops(err,"Could not make the recap picture")}
+  finally{b.disabled=false;b.textContent=was}
 };
 
 // ---------- Ideas box: players send feature ideas straight to the developer's email (Netlify Forms) ----------
@@ -2316,14 +2596,14 @@ $("board").addEventListener("click",e=>{if(e.target.closest("[data-ghostx]")){dr
 // ---------- Holes dialog ----------
 function drawHolesDialog(){
   const n=COURSES[draft.course].par.length,on=new Set(played()),half=Math.ceil(n/2);
-  $("hquick").innerHTML=`<button type="button" data-hq="all">All ${n}</button>`+(n>=6?`<button type="button" data-hq="front">Front ${half}</button><button type="button" data-hq="back">Back ${n-half}</button>`:"");
+  $("hquick").innerHTML=`<button type="button" data-hq="all">All ${n}</button>`+(n>18?`<button type="button" data-hq="first18">Holes 1 to 18</button>`:"")+(n>=6?`<button type="button" data-hq="front">Front ${half}</button><button type="button" data-hq="back">Back ${n-half}</button>`:"");
   $("hgrid").innerHTML=[...Array(n).keys()].map(i=>`<label><input type="checkbox" data-hc="${i}"${on.has(i)?" checked":""}>${i+1}</label>`).join("");
   const O=playOrder();$("hstart").innerHTML=played().slice().sort((a,b)=>a-b).map(i=>`<option value="${i}"${i===O[0]?" selected":""}>Hole ${i+1}</option>`).join("");
 }
 function setHoles(list){const n=COURSES[draft.course].par.length;draft.holes=list.length===n?null:list;if(!list.includes(draft.start))draft.start=null;sel=null;saveDraft();drawHolesDialog();renderCard();renderHist()}
 $("holesb").onclick=()=>{drawHolesDialog();$("holesd").showModal()};
 $("hquick").addEventListener("click",e=>{const b=e.target.closest("[data-hq]");if(!b)return;const n=COURSES[draft.course].par.length,half=Math.ceil(n/2),a=[...Array(n).keys()];
-  setHoles(b.dataset.hq==="front"?a.slice(0,half):b.dataset.hq==="back"?a.slice(half):a)});
+  setHoles(b.dataset.hq==="front"?a.slice(0,half):b.dataset.hq==="back"?a.slice(half):b.dataset.hq==="first18"?a.slice(0,18):a)});
 $("hgrid").addEventListener("change",()=>{const l=[...$("hgrid").querySelectorAll("input:checked")].map(x=>+x.dataset.hc);if(!l.length){$("hgrid").querySelector("input").checked=true;l.push(0)}setHoles(l)});
 $("hstart").onchange=e=>{draft.start=+e.target.value;sel=draft.start;saveDraft();renderCard()};
 $("lvl").addEventListener("click",e=>{const b=e.target.closest("button[data-lvl]");if(!b)return;draft.level=b.dataset.lvl;ls.set("cg-level",draft.level);saveDraft();renderCard();
@@ -2350,6 +2630,89 @@ $("hphotodel").onclick=async()=>{
 };
 $("himg").onclick=()=>{if(!photoURL)return;$("pbig").src=photoURL;$("pview").showModal()};
 
+// ---------- Add holes to a course from the card or the Play screen (no trip to the course editor) ----------
+// The course simply gets longer: new holes go on the end, scores already on the card stay where they are,
+// and rounds saved before keep their own pars, so nothing old is rewritten.
+let addN=1,addPar=3;
+function drawAddHoles(){
+  const c=COURSES[draft.course],n=c.par.length,room=36-n;addN=Math.max(1,Math.min(room,addN));
+  $("addhsub").textContent=`${c.name} has ${n} hole${n===1?"":"s"} on this phone. New holes go on the end, and the scores already on your card stay put.`;
+  $("addhn").textContent=addN;$("addhm").disabled=addN<=1;$("addhp").disabled=addN>=room;
+  $("addhpar").querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",+b.dataset.ap===addPar));
+  $("addhgo").textContent=addN===1?`Add hole ${n+1}`:`Add holes ${n+1} to ${n+addN}`;
+}
+function openAddHoles(){if(COURSES[draft.course].par.length>=36)return;addN=1;addPar=3;drawAddHoles();$("addhd").showModal()}
+function addHoles(count,par){
+  const c=COURSES[draft.course],n=c.par.length;count=Math.max(0,Math.min(36-n,count|0));par=Math.max(2,Math.min(6,par|0||3));if(!count)return 0;
+  const some=draft.holes&&played().length<n?played().slice():null; // playing only some holes today: the new ones join today's list
+  for(let k=0;k<count;k++){c.par.push(par);c.ft.push(0);if(c.par2)c.par2.push(null)}
+  if(some)draft.holes=some.concat([...Array(count).keys()].map(k=>n+k));
+  for(const p of draft.players)while(p.scores.length<c.par.length)p.scores.push(0);
+  saveCourses();fillCourses();closeFinish();saveDraft();renderCard();renderHist();
+  const t=count===1?`Added hole ${n+1} (par ${par}).`:`Added holes ${n+1} to ${n+count} (par ${par} each).`,more=` ${c.name} now has ${c.par.length} holes. Change a par any time under ✎ Course.`;
+  $("msg").textContent=t+more;if($("play").open)playSay(t+" Tap Next hole to play on.");
+  return count;
+}
+$("addhole").onclick=$("paddhole").onclick=openAddHoles;
+$("addhm").onclick=()=>{addN--;drawAddHoles()};$("addhp").onclick=()=>{addN++;drawAddHoles()};
+$("addhpar").addEventListener("click",e=>{const b=e.target.closest("button[data-ap]");if(!b)return;addPar=+b.dataset.ap;drawAddHoles()});
+$("addhgo").onclick=()=>{$("addhd").close();addHoles(addN,addPar)};
+
+// ---------- Undo bar: "Deleted. Undo" for a few seconds after anything that removes data ----------
+// A dialog opened with showModal() sits above the page, so the bar is moved inside whichever dialog is in front.
+let undoT=0;
+function showUndo(text,fn,host){
+  const bar=$("undo");(host&&host.open?host:document.body).appendChild(bar);
+  $("undotxt").textContent=text;bar.hidden=false;clearTimeout(undoT);
+  $("undob").onclick=()=>{clearTimeout(undoT);bar.hidden=true;fn()};
+  undoT=setTimeout(()=>{bar.hidden=true},10000);
+}
+// ---------- Saved rounds: every round on this phone in one list, with Recap and Delete ----------
+const roundHoles=r=>parsOf(r).filter(v=>v>0).length;
+function afterRounds(){renderHist();renderCard();caddySoon();renderInstall();if($("rndd").open)drawRounds()}
+function deleteRound(id,host){
+  const r=rounds.find(x=>x.id===id);if(!r)return false;
+  const at=rounds.indexOf(r),name=r.courseName||(COURSES[r.course]||{}).name||"that course";
+  rounds=rounds.filter(x=>x!==r);ls.set("cg-gone-rounds",[...ls.get("cg-gone-rounds",[]),r.id].slice(-500));persist(r,true);afterRounds();
+  showUndo(`Deleted the ${r.date} round at ${name}.`,()=>{
+    if(rounds.some(x=>x.id===r.id))return;
+    rounds.splice(Math.min(at,rounds.length),0,r);ls.set("cg-gone-rounds",ls.get("cg-gone-rounds",[]).filter(x=>x!==r.id));persist(r);afterRounds();
+    $("msg").textContent=`Brought back the ${r.date} round at ${name}.`},host);
+  return true;
+}
+let rndArm=null; // the round whose Delete was tapped once and is waiting for a yes
+function drawRounds(){
+  const L=chrono(rounds).reverse();
+  $("rndsub").textContent=L.length?`${L.length} round${L.length===1?"":"s"} saved on this phone, newest first. Deleting one also takes its throws out of your disc and putting numbers.`:"No saved rounds yet. Finish a round and tap Save round.";
+  $("rndlist").innerHTML=L.map(r=>{const n=(r.throws||[]).length,id=esc(r.id);
+    return `<li><span><b>${esc(r.courseName||(COURSES[r.course]||{}).name||"Course")}</b> · ${esc(r.date)}<span class="ps num">${r.players.map(p=>{const v=relOf(r,p);return `${esc(p.name)} <b class="${cls(v)}">${sum(p.scores)} (${fmt(v)})</b>`}).join(" · ")}</span><small>${roundHoles(r)} holes${n?` · ${n} throw${n===1?"":"s"} marked`:""}${r.notes?" · "+esc(r.notes):""}</small></span>`+
+      (rndArm===r.id?`<span class="rndask"><b>Delete this round?</b><span><button type="button" class="danger" data-rndyes="${id}">Yes, delete</button><button type="button" data-rndno>Keep</button></span></span>`
+        :`<span class="rndbtn"><button type="button" data-rndrecap="${id}">Recap</button><button type="button" class="danger" data-rnddel="${id}" aria-label="Delete the ${esc(r.date)} round">🗑 Delete</button></span>`)+`</li>`}).join("");
+}
+function openRounds(){rndArm=null;drawRounds();if(!$("rndd").open)$("rndd").showModal()}
+$("allrounds").onclick=openRounds;
+$("rndlist").addEventListener("click",e=>{
+  const rc=e.target.closest("button[data-rndrecap]");if(rc){const r=rounds.find(x=>x.id===rc.dataset.rndrecap);if(r)openRecap(r);return}
+  const d=e.target.closest("button[data-rnddel]");if(d){rndArm=d.dataset.rnddel;drawRounds();return}
+  if(e.target.closest("button[data-rndno]")){rndArm=null;drawRounds();return}
+  const y=e.target.closest("button[data-rndyes]");if(y){rndArm=null;deleteRound(y.dataset.rndyes,$("rndd"))}
+});
+// ---------- Clear a course's map spots: tees, baskets and the hill profiles that came from them ----------
+const spotsOn=c=>c?Object.values(c.gps||{}).reduce((a,g)=>a+(g.tee?1:0)+(g.basket?1:0),0)+Object.values(c.pos||{}).flat().filter(q=>q.basket).length:0;
+let cclrArm=0;
+$("cclear").onclick=()=>{
+  const c=COURSES[editKey];if(!c)return;const b=$("cclear"),n=spotsOn(c);
+  if(!cclrArm){cclrArm=1;b.textContent=`Tap again to clear ${n} spot${n===1?"":"s"}`;setTimeout(()=>{cclrArm=0;if(b.isConnected)b.textContent="🧹 Clear map spots"},3000);return}
+  cclrArm=0;b.textContent="🧹 Clear map spots";
+  const key=editKey,keep=JSON.stringify({gps:c.gps,pos:c.pos,elev:c.elev||null,teeElev:c.teeElev,lastPos:c.lastPos});
+  c.gps={};c.teeElev={};delete c.elev;for(const L of Object.values(c.pos||{}))for(const q of L){delete q.basket;delete q.elev}
+  saveCourses();vb=null;renderCard();b.hidden=true;
+  $("msg").textContent=`Cleared ${n} tee and basket spot${n===1?"":"s"} at ${c.name}. Pars, distances, notes and saved rounds are untouched. Mark fresh spots as you play.`;
+  showUndo(`Cleared ${n} map spot${n===1?"":"s"} at ${c.name}.`,()=>{const k=JSON.parse(keep),c2=COURSES[key];if(!c2)return;
+    c2.gps=k.gps;c2.pos=k.pos;c2.teeElev=k.teeElev;c2.lastPos=k.lastPos;if(k.elev)c2.elev=k.elev;saveCourses();vb=null;renderCard();
+    if($("ced").open&&editKey===key)$("cclear").hidden=false;$("msg").textContent=`Map spots at ${c2.name} are back.`},$("ced"));
+};
+
 // ---------- Course editor: new course, edit pars, share, import, delete ----------
 let editKey=null,editRows=[];
 const LETTERS="ABCDEFGH";
@@ -2373,6 +2736,7 @@ function openEditor(key){
   $("cedh").textContent=c?"Edit course":"New course";$("cname").value=c?c.name:"";
   editTwo=!!c&&hasLevels(c);
   editRows=c?c.par.map((p,i)=>({par:p,...(c.par2&&c.par2[i]!=null?{par2:c.par2[i]}:{}),ft:c.ft[i]||0,pos:JSON.parse(JSON.stringify((c.pos||{})[i+1]||[]))})):Array.from({length:18},()=>({par:3,ft:0,pos:[]}));
+  $("cclear").hidden=!c||key in BUILTIN||!spotsOn(c); // built-in courses keep the spots they shipped with
   $("cdel").hidden=!c||Object.keys(COURSES).length<2;$("cshare").hidden=!c;$("cstick").hidden=!c;
   drawRows();$("ced").showModal();if(!c)$("cname").focus();
 }
@@ -2994,7 +3358,7 @@ function renderCaddy(){
   $("cdlist").innerHTML=L.length?`<div class="cdgroup">In the bag (${inBag.length})</div>`+(inBag.sort(ord).map(item).join("")||`<div class="empty">Nothing in the bag.</div>`)+(off.length?`<div class="cdgroup">On the shelf (${off.length})</div>`+off.sort(ord).map(item).join(""):""):`<div class="empty">Your disc library is empty.</div>`;
   const home=ls.get("cg-home","");
   $("cdhome").innerHTML=`<option value="">No home course</option>`+Object.entries(COURSES).map(([k,c])=>`<option value="${esc(k)}"${k===home?" selected":""}>${esc(courseLabel(c))}</option>`).join("");
-  $("cdleft").checked=!!popt().left;$("cdsnd").checked=ls.get("cg-sound",true)!==false;
+  $("cdleft").checked=!!popt().left;$("cdsnd").checked=ls.get("cg-sound",true)!==false;$("cdaer").checked=aerialOn();
   // A disc that just joined the bag flies in. Not while a dialog covers the page: then it waits until the dialog closes.
   if(!document.querySelector("dialog[open]")){
     const now=new Set(inBag.map(d=>d.id)),old=renderCaddy._bag,fresh=old?[...now].filter(id=>!old.has(id)):[];renderCaddy._bag=now;
@@ -3019,6 +3383,10 @@ function flyToBag(id,k=0){
   el.style.animationDelay=k*130+"ms";el.classList.add("fly");
   setTimeout(()=>{el.classList.remove("fly");el.style.animationDelay="";const B=$("cdbag");B.classList.add("thump");setTimeout(()=>B.classList.remove("thump"),340)},760+k*130);
 }
+// Aerial photos off: stop asking USGS and throw away the squares already saved on this phone
+$("cdaer").onchange=()=>{const on=$("cdaer").checked;ls.set("cg-aerial",on);
+  if(!on){for(const t of TILES.values())if(t.st==="ok")URL.revokeObjectURL(t.url);TILES.clear();tileQ.length=0;try{caches.delete(TILE_CACHE)}catch{}}
+  vb=null;renderMap();$("msg").textContent=on?"Aerial photos are on. They download the next time a map of a course you mapped is on screen.":"Aerial photos are off, and the saved pictures were removed from this phone."};
 $("cdsnd").onchange=()=>{ls.set("cg-sound",$("cdsnd").checked);if($("cdsnd").checked)chains(9,.4,.3)};
 $("cdme").onchange=()=>{ls.set("cg-me",$("cdme").value);renderCaddy()};
 $("cddist").oninput=()=>caddyPick(caddyRows);

@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="app.css?v=29">
+<link rel="stylesheet" href="app.css?v=30">
 </head>
 <body>
 <header>
@@ -63,6 +63,7 @@
     </div>
   </div>
   <ol class="holes" id="holes"></ol>
+  <button type="button" id="addhole" class="addhole" hidden></button>
   <p class="legend"><span class="s b">2</span> birdie <span class="s e">1</span> eagle or ace <span class="s o">4</span> bogey <span class="s d">5</span> double or worse</p>
   <textarea id="notes" placeholder="Notes: wind, discs, what clicked…" aria-label="Round notes"></textarea>
   <div class="row" style="margin-top:12px">
@@ -79,6 +80,7 @@
 <section class="panel" data-tab="stats" aria-labelledby="histh">
   <h2 id="histh">History</h2>
   <p class="note" id="histsub" style="margin:0 0 8px"></p>
+  <button type="button" id="allrounds" class="allrounds"></button>
   <div class="bk" id="bk">
     <div class="bkst" id="bkst" role="status"></div>
     <div class="row">
@@ -132,6 +134,7 @@
     <label>Home course<select id="cdhome"></select></label>
     <label class="chk"><input type="checkbox" id="cdleft"> Left-handed play screen (score buttons under your left thumb)</label>
     <label class="chk"><input type="checkbox" id="cdsnd"> Chain sounds (a rattle for par or better, the full crash for an ace)</label>
+    <label class="chk"><input type="checkbox" id="cdaer"> Aerial photos under the maps (for a course you map, downloaded once from the US Geological Survey and kept on this phone)</label>
   </div>
   <p class="note">The first time you open the app each day, an empty card starts on your home course. The name at the top of this page is whose throws the Caddy shows. Everything here stays on this phone.</p>
   <div class="row" style="margin-top:12px"><button id="cdprac">🎯 Putting practice</button><button id="cddata">📊 My data as tables</button><button id="cdbk">💾 Backup</button><button id="cdshare">🥏 Share the app</button></div>
@@ -155,6 +158,7 @@
       <button type="button" id="cshare">Share course</button>
       <button type="button" id="cstick">🏷 QR stickers</button>
       <button type="button" id="cimportb">Import course</button><input type="file" id="cimport" accept=".json,application/json" hidden>
+      <button type="button" id="cclear" hidden>🧹 Clear map spots</button>
       <button type="button" id="cdel" class="danger">Delete</button>
     </div>
   </form>
@@ -173,6 +177,9 @@
         <li><b>▶ Play mode</b> is the easy way to play: one hole at a time. The top shows the <b>hole</b> and its <b>par</b>, then how far you are from the basket. Each player has a row with <b>−</b> and <b>+</b> for their score. Below that are the giant <b>Mark throw</b> button and two buttons to <b>mark the tee</b> and <b>mark the basket</b> where you stand. <b>Next hole ▶</b> is at the bottom, and the numbered dots jump to any hole. The screen stays on, and if your phone reloads the page you come back to the same hole.</li>
         <li><b>On the play screen you also get:</b> the hole map with your position (tap ⤢ to enlarge it); a <b>plays like</b> distance that adds about 3 feet for every foot of climb and takes it off going downhill; a <b>GPS light</b> (green is within 20 feet, amber within 50, red is rough); <b>tees 1st / 2nd</b> badges from the last hole's scores; a line with <b>your average and best on this hole</b>; and a 💡 <b>disc suggestion</b> once a disc has three measured throws. <b>☰ More</b> has group sync and the options: hole map, auto next hole, a spoken hole summary, left-handed layout and larger text.</li>
         <li><b>🥏 Mark throw:</b> throw, walk to your disc, tap. The app measures the throw by GPS, saves it and draws it on the map. Near the basket, tap <b>Made</b> or <b>Missed</b> and it sorts the putt into C1 (inside 33 ft) or C2 (33 to 66 ft). Threw it in from farther out? Tap <b>In the basket</b>. Once the disc is in, the app counts your throws (plus any <b>+1 penalty</b> for out of bounds) and fills in the score. You can always fix a score with − and +, and you never have to mark throws: − and + alone work fine. Pick a disc first if you want stats by disc. <b>Throws CSV</b> gives you one row per throw for R or Excel.</li>
+        <li><b>🏁 Round recap:</b> save a round and the recap shows all of it: your numbers (drives, putting, greens), every marked throw drawn on an aerial photo (tap a hole number to zoom in and read it throw by throw), how each disc flew, and awards. <b>Share recap</b> makes one long picture of it to send. Find any old round under <b>Stats</b>, <b>🗂 Saved rounds</b>.</li>
+        <li><b>➕ More holes than the card?</b> Tap <b>Add hole</b> under the last hole on the card, or on the Play screen when you reach the last hole. It works in the middle of a round, up to 36 holes.</li>
+        <li><b>🗑 Delete a round:</b> <b>Stats</b>, <b>🗂 Saved rounds</b>, then Delete (or the button at the bottom of its recap). An <b>Undo</b> bar gives you ten seconds to change your mind. To wipe a course's tee and basket spots and map it again, open <b>✎ Course</b> and tap <b>🧹 Clear map spots</b>.</li>
         <li><b>👥 Group sync:</b> everyone scores on their own phone, then shows their code and scans the others'. Do it at the turn and at the end. No signal or account needed. Friend doesn't have Chain Gang yet? Tap <b>Invite a friend</b>: they scan it with their camera and they're in your round.</li>
         <li><b>⚔️ Challenge:</b> after a round, tap ⚔️ Challenge in the recap, pick the stakes (🍺 loser buys the beer, or 🥏 wager a disc: winner takes it) and send your score to a friend. They play the same holes against your 👻 ghost, on any day, and the card shows who's up hole by hole. The link carries your hole scores, where your marked throws landed (they show as 👻 on their map) and the tee and basket spots you marked on those holes, so their map works even on holes their phone has never seen. If they are in the middle of another round, the challenge waits and goes on their card when that round is saved. <b>Clear card</b> keeps the ghost; the × on its chip removes it.</li>
         <li><b>👻 Ghost landings:</b> if your friend marked their throws, their challenge shows a 👻 where each throw landed on every hole map, plus their drive length next to yours.</li>
@@ -275,7 +282,7 @@
       <p><button type="button" class="primary" data-openideas>💡 Send an idea</button></p>
     </details>
     <details><summary>🔒 Privacy</summary>
-      <p>Everything stays on your phone: scores, courses, photos and notes. Your location is only used while you tap a GPS button. When you mark a tee or basket, the app sends just those map points (no name, no scores, nothing else) to a free public elevation service, the US Geological Survey or Open-Meteo, to get the hill profile. That happens once per hole and is saved with the course. There's no account, no analytics and no ads. If you send an idea, only what you type in that form is sent, by email, to the developer. If you choose <b>Share with everyone</b> on a course you mapped, only that course is sent (its name, pars, distances, tee and basket spots and, if you leave the box ticked, your hole notes), and you see the full list before you send. No photos, rounds, scores, player names or discs, and nothing about you is stored with it. If you connect Google Drive, your backup and stats sheet go to <b>your own</b> Google Drive and nowhere else. The app can only see the files it made there, and the developer never sees them.</p>
+      <p>Everything stays on your phone: scores, courses, photos and notes. Your location is only used while you tap a GPS button. When you mark a tee or basket, the app sends just those map points (no name, no scores, nothing else) to a free public elevation service, the US Geological Survey or Open-Meteo, to get the hill profile. That happens once per hole and is saved with the course. For a course you map yourself, the app also downloads aerial photo squares of that area from the US Geological Survey to draw under the map and the round recap. Only the corners of each map square are sent (no name, no scores), the pictures are kept on your phone, and the switch is on the Caddy page. There's no account, no analytics and no ads. If you send an idea, only what you type in that form is sent, by email, to the developer. If you choose <b>Share with everyone</b> on a course you mapped, only that course is sent (its name, pars, distances, tee and basket spots and, if you leave the box ticked, your hole notes), and you see the full list before you send. No photos, rounds, scores, player names or discs, and nothing about you is stored with it. If you connect Google Drive, your backup and stats sheet go to <b>your own</b> Google Drive and nowhere else. The app can only see the files it made there, and the developer never sees them.</p>
     </details>
 
     <div class="row" style="margin-top:14px"><button class="primary" value="close">Let's play</button></div>
@@ -430,6 +437,7 @@
   <div class="pnav">
     <div class="pstrip" id="pstrip" role="group" aria-label="Jump to a hole"></div>
     <div class="pnavb"><button type="button" id="pprev" aria-label="Previous hole">◀</button><button type="button" id="pnext" class="pnext">Next hole ▶</button></div>
+    <button type="button" id="paddhole" class="paddhole" hidden></button>
   </div>
   <div class="pfin" id="pfin" hidden></div>
   <div class="pfin" id="pmores" hidden></div>
@@ -474,6 +482,29 @@
     <div class="row" style="margin-top:10px"><button type="button" class="primary" id="scanb">📷 Scan a friend's code</button><button value="close">Done</button></div>
   </form>
 </dialog>
+<dialog id="addhd" aria-labelledby="addhh">
+  <form method="dialog">
+    <h2 id="addhh">Add holes</h2>
+    <p class="note" id="addhsub" style="margin-top:0"></p>
+    <div class="fld">How many holes to add
+      <div class="row addhn"><button type="button" id="addhm" aria-label="One fewer hole">−</button><b id="addhn" class="num" aria-live="polite">1</b><button type="button" id="addhp" aria-label="One more hole">+</button></div>
+    </div>
+    <div class="fld">Par for the new holes
+      <div class="row" id="addhpar"><button type="button" data-ap="3">Par 3</button><button type="button" data-ap="4">Par 4</button><button type="button" data-ap="5">Par 5</button></div>
+    </div>
+    <p class="note">Not sure of the pars yet? Pick 3 and fix them later under ✎ Course. Mark each new tee and basket as you play it.</p>
+    <div class="row cact"><button type="button" class="primary" id="addhgo">Add hole</button><button value="cancel">Cancel</button></div>
+  </form>
+</dialog>
+<dialog id="rndd" aria-labelledby="rndh">
+  <form method="dialog">
+    <h2 id="rndh">Saved rounds</h2>
+    <p class="note" id="rndsub" style="margin-top:0"></p>
+    <ul class="rounds rndlist" id="rndlist"></ul>
+    <div class="row cact"><button class="primary" value="done">Done</button></div>
+  </form>
+</dialog>
+<div class="undobar" id="undo" role="status" hidden><span id="undotxt"></span><button type="button" id="undob">↩ Undo</button></div>
 <dialog id="holesd" aria-labelledby="holesh">
   <form method="dialog">
     <h2 id="holesh">Which holes today?</h2>
@@ -577,6 +608,6 @@
 </footer>
 
 <!-- The number after ?v= must match VERSION in sw.js. It makes phones fetch the new script and style together with the new page. -->
-<script src="app.js?v=29"></script>
+<script src="app.js?v=30"></script>
 </body>
 </html>

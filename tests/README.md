@@ -7,7 +7,7 @@ Run them yourself (needs Node 20.11 or newer and Google Chrome):
 
     cd tests
     npm ci
-    node run.mjs            # everything, about 3 minutes
+    node run.mjs            # everything, about 5 minutes
     node run.mjs caddy      # one test
 
 | Test | What it proves |
@@ -21,6 +21,8 @@ Run them yourself (needs Node 20.11 or newer and Google Chrome):
 | share | The "throw Chain Gang to a friend" disc: the code holds only the web address |
 | cheers | Chains rattle for par or better, the birdie stamp, a disc flying into the bag, sound off and reduce motion |
 | install | The "Install Chain Gang" prompt after the first saved round: Chrome button, iPhone steps, Not now, already installed |
+| holes | Add holes from the card and the Play screen (18 becomes 22), delete a round with Undo, clear a course's map spots |
+| recap | The round recap: numbers, every throw on an aerial photo, disc by disc, the long share picture, photos kept for offline, the off switch |
 | offline | The service worker: opens with no signal, updates cleanly |
 
 The one package used (`playwright-core`) only drives Chrome for these tests. It is not part of the app and never reaches a player's phone.
