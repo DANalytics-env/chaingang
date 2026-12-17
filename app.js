@@ -147,7 +147,7 @@ const stamp=(name,i)=>{draft.st=draft.st||{};draft.st[name+"|"+i]=Date.now()};
 
 let foldY=null; // where the score list sat before the card top folded or unfolded
 function renderCard(){
-  const c=COURSES[draft.course],n=draft.players.length;
+  const c=COURSES[draft.course],n=draft.players.length;warmCourse();
   $("course").value=draft.course;$("date").value=draft.date;$("notes").value=draft.notes||"";
   $("addp").hidden=n>=4;
   $("lvl").hidden=!hasLevels(c);$("lvl").querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.lvl===level()));
@@ -232,17 +232,20 @@ const aerURL=(z,x,y)=>{const M=20037508.342789244,s=2*M/2**z,x0=-M+x*s,y1=M-y*s,
   return `${AER_HOST}?bbox=${f(x0)},${f(y1-s)},${f(x0+s)},${f(y1)}&bboxSR=3857&imageSR=3857&size=256,256&format=jpg&f=image`};
 const aerialOn=()=>ls.get("cg-aerial",true)!==false;
 const TILE_CACHE="cg-aerial-tiles",TILES=new Map(); // "z/x/y" -> {st:"wait"|"ok"|"direct"|"bad", url, t}
-let tileDirect=false,tileT=0,tileRun=0;const tileQ=[];
+let tileDirect=false,tileT=0,tileRun=0,tileLow=false,tileOK=0,tileNo=0;const tileQ=[],tileQlow=[]; // tileQlow = squares saved ahead of time; they wait behind whatever a map on screen needs
+const warmed=new Set(),warmTries=new Map();let warmT=0; // courses whose photos were already asked for ahead of time (see warmCourse)
 function tileURL(z,x,y){ // the picture for one map square, or "" while it is still on its way
   const k=`${z}/${x}/${y}`;
   if(AERIAL&&AERIAL.set.has(k))return `aerial/${k}.jpg`;
   if(!aerialOn())return "";
   let t=TILES.get(k);
-  if(t&&t.st==="bad"&&Date.now()-t.t>45000)t=null; // failed a while ago (no signal?): try again
-  if(!t){t={st:"wait",url:"",t:Date.now()};TILES.set(k,t);tileQ.push([k,z,x,y]);pumpTiles()}
+  if(t&&(t.st==="bad"||(t.st==="direct"&&!tileDirect))&&Date.now()-t.t>45000)t=null; // failed a while ago (no signal?): try again
+  if(!t){t={st:"wait",url:"",t:Date.now(),low:tileLow};TILES.set(k,t);(tileLow?tileQlow:tileQ).push([k,z,x,y]);pumpTiles()}
+  else if(t.low&&!tileLow&&t.st==="wait"){t.low=false;const i=tileQlow.findIndex(q=>q[0]===k);if(i>=0){tileQ.push(tileQlow.splice(i,1)[0]);pumpTiles()}} // a map on screen wants it now: move it up
   return t.url;
 }
-function pumpTiles(){while(tileRun<4&&tileQ.length){tileRun++;loadTile(...tileQ.shift()).finally(()=>{tileRun--;pumpTiles()})}}
+// Up to 4 downloads at a time for the screen, and no more than 2 of those for squares saved ahead of time
+function pumpTiles(){while((tileRun<4&&tileQ.length)||(tileRun<2&&tileQlow.length)){tileRun++;loadTile(...(tileQ.length?tileQ:tileQlow).shift()).finally(()=>{tileRun--;pumpTiles()})}}
 async function loadTile(k,z,x,y){
   const t=TILES.get(k),src=aerURL(z,x,y);
   try{
@@ -253,12 +256,17 @@ async function loadTile(k,z,x,y){
       if(!res){res=await fetch(src,{mode:"cors",credentials:"omit"});
         if(!res.ok||!/^image\//.test(res.headers.get("content-type")||""))throw new Error("no picture");
         if(cache)cache.put(src,res.clone()).catch(()=>{})}
-      t.url=URL.createObjectURL(await res.blob());t.st="ok"}
+      t.url=URL.createObjectURL(await res.blob());t.st="ok";tileOK++;tileNo=0}
   }catch(err){
     // Could not read the picture. If the server still answers a plain picture request, only the "may a web page read this" rule failed:
     // show the picture straight from USGS instead (it then cannot be kept for offline or drawn into a share picture).
     let reach=false;if(err instanceof TypeError)try{await fetch(src,{mode:"no-cors",credentials:"omit"});reach=true}catch{}
-    if(reach){tileDirect=true;t.st="direct";t.url=src}else t.st="bad";
+    // That one square is shown straight from USGS. The whole app only switches over when no square has ever been readable and three in a row were refused:
+    // a single hiccup of the photo service must not leave every later square out of the poster and the share picture.
+    // The square itself is asked for again a little later (up to three times), in the background, so it can still be kept and drawn.
+    if(reach){t.st="direct";t.url=src;if(!tileOK&&++tileNo>=3)tileDirect=true;
+      else if((t.tries=(t.tries||0)+1)<=3)setTimeout(()=>{if(TILES.get(k)===t&&t.st==="direct"&&!tileDirect){tileQlow.push([k,z,x,y]);pumpTiles()}},6000*t.tries)}
+    else t.st="bad";
   }
   t.t=Date.now();if(t.url){clearTimeout(tileT);tileT=setTimeout(tilesIn,180)}
 }
@@ -283,7 +291,26 @@ function aerialTiles(view,o,u,pad=.3,max=40,fine=false){
   return{svg:`<g class="aerial">${svg}</g>`,n,wait,z,list};
 }
 // wait (a few seconds at most) until the squares for a view have arrived or failed
-async function tilesSettle(fn,ms=6000){const t0=Date.now();for(;;){const A=fn();if(!A.wait||Date.now()-t0>ms)return A;await new Promise(r=>setTimeout(r,150))}}
+// The photo squares a picture needs (course poster, recap share picture). The photo service takes a second or two per square, so:
+// these squares go to the front of the line, one that failed gets two more tries, and say(arrived, of) reports how it is going.
+// It stops waiting when everything has arrived or failed, when nothing new has come for "stall" ms, or after "ms" in all.
+async function tilesFor(view,o,max,say,ms=90000,stall=25000){
+  if(!aerialOn())return{of:0,got:0};
+  const {z,r}=tileRange(view,o,0,max,true),keys=[];
+  for(let x=r[0];x<=r[1];x++)for(let y=r[2];y<=r[3];y++)keys.push([`${z}/${x}/${y}`,z,x,y]);
+  const want=new Set(keys.map(q=>q[0])),t0=Date.now(),lost=s=>s==="bad"||(s==="direct"&&!tileDirect);let again=2,got=-1,last=t0;
+  for(;;){
+    for(const q of keys)tileURL(q[1],q[2],q[3]);
+    tileQ.sort((a,b)=>want.has(b[0])-want.has(a[0]));
+    let wait=0,bad=0,ok=0;
+    for(const q of keys){if(AERIAL&&AERIAL.set.has(q[0])){ok++;continue}const s=(TILES.get(q[0])||{}).st;if(s==="wait")wait++;else if(lost(s))bad++;else if(s==="ok")ok++}
+    const now=Date.now();if(ok!==got){got=ok;last=now;if(say)try{say(got,keys.length)}catch{}}
+    const late=now-t0>ms||now-last>stall;
+    if(!wait){if(bad&&again&&!late){again--;for(const q of keys){const t=TILES.get(q[0]);if(t&&lost(t.st))TILES.delete(q[0])}await new Promise(r=>setTimeout(r,again?300:1200));continue}break}
+    if(late)break;
+    await new Promise(r=>setTimeout(r,200))}
+  return{of:keys.length,got};
+}
 const loadImg=src=>new Promise((ok,no)=>{const im=new Image();im.onload=()=>ok(im);im.onerror=no;im.src=src});
 // Rough "plays like": add about 1 ft of distance for every foot you throw uphill (subtract downhill). Tune to taste.
 const PLAYS_LIKE_FT_PER_FT=1.0;
@@ -2537,10 +2564,10 @@ async function discDot(g,d,cx,cy,R){ // a disc seen from above: its photo if it 
     g.beginPath();g.arc(cx,cy,R*.9,0,7);g.fillStyle=gr;g.fill();g.strokeStyle=isLight(hex)?"rgba(11,65,107,.22)":"rgba(255,255,255,.22)";g.lineWidth=2;g.beginPath();g.arc(cx,cy,R*.62,0,7);g.stroke()}
   g.restore();
 }
-async function recapMapCanvas(g,r,D,x,y,w){ // the throw map, drawn straight onto the picture. Returns its height (0 = nothing to draw).
+async function recapMapCanvas(g,r,D,x,y,w,say){ // the throw map, drawn straight onto the picture. Returns its height (0 = nothing to draw).
   const G=recapGeo(r,D,null);if(!G||!G.ts.length)return 0;
   const [bx,by,bw,bh]=G.box,h=Math.round(w*bh/bw),k=w/bw,X=p=>x+(p[0]-bx)*k,Y=p=>y+(p[1]-by)*k,K=recapColors(r,D);
-  const AV=await tilesSettle(()=>aerialTiles(G.box,G.o,bw/360,0,42,true));
+  await tilesFor(G.box,G.o,42,say);const AV=aerialTiles(G.box,G.o,bw/360,0,42,true);
   g.save();g.beginPath();g.roundRect(x,y,w,h,26);g.clip();g.fillStyle="#0d4470";g.fillRect(x,y,w,h);
   let n=0;for(const t of AV.list){if(!t.safe)continue;try{const im=await loadImg(t.url);g.drawImage(im,x+(t.x-bx)*k,y+(t.y-by)*k,t.w*k+1,t.h*k+1);n++}catch{}}
   if(n){g.fillStyle="rgba(8,47,78,.26)";g.fillRect(x,y,w,h)}
@@ -2558,7 +2585,7 @@ async function recapMapCanvas(g,r,D,x,y,w){ // the throw map, drawn straight ont
   if(n){g.font="500 18px system-ui, sans-serif";g.fillStyle="rgba(255,255,255,.85)";g.textAlign="right";g.fillText("Imagery: USGS",x+w-14,y+h-14);g.textAlign="left"}
   g.restore();return h;
 }
-async function recapPicture(r){
+async function recapPicture(r,say){
   const D=recapData(r),{P,order,pars,T}=D,sorted=P.slice().sort((a,b)=>a.tot-b.tot),W=1080,M=70,IW=W-2*M;
   const cv=document.createElement("canvas");cv.width=W;cv.height=5200;const g=cv.getContext("2d");
   await document.fonts.load("800 40px Montserrat").catch(()=>{});
@@ -2598,7 +2625,7 @@ async function recapPicture(r){
     rows.forEach(([l,f],k)=>{if(k%2===0)box(M,y,IW,50,10,"rgba(255,255,255,.06)");txt(l,M+16,y+34,`500 26px ${SYS}`,"rgba(255,255,255,.85)","left",c0-20);
       NS.forEach((N,q)=>txt(f(N),M+c0+q*cw+cw/2,y+35,`800 28px ${MONT}`,"#fff","center",cw-10));y+=50});y+=18}
   // ---- every throw on the aerial photo ----
-  {const mh=await recapMapCanvas(g,r,D,M,y+46,IW);
+  {const mh=await recapMapCanvas(g,r,D,M,y+46,IW,say);
     if(mh){head("Every throw, on the map",y+26);y+=46+mh+14;
       const K=recapColors(r,D);let x=M;for(const [n,col] of [...K.legend.slice(0,7),["basket","#fa6e00"]]){g.font=`600 22px ${SYS}`;const tw=g.measureText(n).width+44;if(x+tw>W-M){x=M;y+=34}
         g.fillStyle=col;g.beginPath();g.arc(x+9,y+12,9,0,7);g.fill();g.strokeStyle="rgba(255,255,255,.7)";g.lineWidth=1.5;g.stroke();txt(n,x+26,y+20,`600 22px ${SYS}`,"rgba(255,255,255,.88)");x+=tw}
@@ -2639,7 +2666,7 @@ async function recapPicture(r){
 $("rcshare").onclick=async()=>{
   const r=recapRound;if(!r)return;const b=$("rcshare"),was=b.textContent;b.disabled=true;b.textContent="Making the picture…";
   try{
-    const blob=await recapPicture(r),fname=`chain-gang-recap-${r.date}.png`,file=new File([blob],fname,{type:"image/png"});
+    const blob=await recapPicture(r,(got,of)=>{if(got<of)b.textContent=`Getting the photo… ${got} of ${of}`;else b.textContent="Making the picture…"}),fname=`chain-gang-recap-${r.date}.png`,file=new File([blob],fname,{type:"image/png"});
     try{if(navigator.canShare&&navigator.canShare({files:[file]})&&matchMedia("(pointer:coarse)").matches){await navigator.share({files:[file],title:"Our round",text:"Round recap from Chain Gang, the free disc golf scorecard"});return}}catch(err){if(err&&err.name==="AbortError")return}
     const a=document.createElement("a");a.href=URL.createObjectURL(file);a.download=fname;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
   }catch(err){oops(err,"Could not make the recap picture")}
@@ -3051,7 +3078,7 @@ function openGuide(at,toBook){
     `<div class="gdpager"><button type="button" id="gdprev">◀ Previous</button><span id="gdat"></span><button type="button" id="gdnext">Next ▶</button></div>`;
   h+=`<h3>Every hole at a glance</h3><div class="gdtab"><div class="gdrow hd"><span>Hole</span><span>Par</span><span>Feet</span><span>Hill</span><span>Your avg</span></div>${G.H.map(x=>`<button type="button" class="gdrow" data-gdh="${x.i}"><span class="num"><b>${x.i+1}</b></span><span class="num">${x.par}</span><span class="num">${x.ft||"–"}</span><span class="num">${x.dz==null?"–":Math.abs(x.dz)<3?"level":x.dz>0?"▲ "+x.dz+"′":"▼ "+(-x.dz)+"′"}</span><span class="num">${x.hist.n?x.hist.avg.toFixed(1):"–"}</span></button>`).join("")}`+
     `<div class="gdrow hd"><span>Total</span><span class="num">${G.par}</span><span class="num">${G.len?Math.round(G.len).toLocaleString():"–"}</span><span></span><span></span></div></div>`;
-  h+=`<div class="rcsub" style="margin-top:16px">🖼 <b>Course poster</b> makes a picture of this course to print or post: the map, every hole's par and distance, and a code that loads the course into a friend's Chain Gang.</div>`;
+  h+=`<div class="rcsub" style="margin-top:16px" id="gdpnote">🖼 <b>Course poster</b> makes a picture of this course to print or post: the map, every hole's par and distance, and a code that loads the course into a friend's Chain Gang.</div>`;
   for(const u of gdPhotos)URL.revokeObjectURL(u);gdPhotos=[];
   $("guidebody").innerHTML=h+`<div style="height:10px"></div>`;
   if(!$("guide").open)$("guide").showModal();$("guide").scrollTop=0;
@@ -3078,10 +3105,23 @@ $("gdplay").onclick=()=>{const i=guideCur,on=playOrder().includes(i);$("guide").
 // ---- Keep the whole course's photo squares on the phone, for a round with no signal ----
 function guideTiles(G){ // every photo square the guide and the hole maps use for this course
   const need=new Map(),add=(box,o,max)=>{const {z,r}=tileRange(box,o,0,max,true);for(let x=r[0];x<=r[1];x++)for(let y=r[2];y<=r[3];y++)need.set(`${z}/${x}/${y}`,[z,x,y])};
-  const pts=guidePts(G);if(pts.length>=2){const F=fitBox(pts,90);F.box[3]+=F.box[2]/360*24;add(F.box,F.o,42)}
+  const pts=guidePts(G);if(pts.length>=2){const F=fitBox(pts,90);F.box[3]+=F.box[2]/360*24;add(F.box,F.o,42);const FP=fitBox(pts,110,POSTER_MAP);add(FP.box,FP.o,42)}
   for(const h of G.H)if(h.tee&&h.basket){const F=holeFrame(h);add(F.photoBox,F.o,24)}
   return need;
 }
+// ---- Photos ahead of time ----
+// A few seconds after a course with marked tees and baskets is picked (or a new spot is marked), its photo squares are saved quietly in the background:
+// about 1 MB a course, once. The guide, the poster and the recap are then ready at once and work with no signal.
+// Skipped for the built-in courses (their card map ships with the app), when aerial photos are off, with no signal, and when the phone asks apps to save data.
+function warmCourse(){clearTimeout(warmT);warmT=setTimeout(()=>{
+  try{if(!aerialOn()||navigator.onLine===false||(navigator.connection&&navigator.connection.saveData))return;
+    if(draft.course in BUILTIN)return;const G=guideData(),pts=guidePts(G).length,id=G.key+":"+pts;if(pts<2||warmed.has(id))return;warmed.add(id);
+    const need=guideTiles(G);tileLow=true;try{for(const [z,x,y] of need.values())tileURL(z,x,y)}finally{tileLow=false}
+    // a minute later: squares that failed (weak signal) get another go, three rounds at most
+    const n=(warmTries.get(id)||0)+1;warmTries.set(id,n);
+    if(n<3)setTimeout(()=>{if([...need.keys()].some(k=>!(AERIAL&&AERIAL.set.has(k))&&(TILES.get(k)||{}).st!=="ok")){warmed.delete(id);if(draft.course===G.key)warmCourse()}},60000);
+  }catch(e){console.error(e)}},3500)}
+addEventListener("online",()=>{warmed.clear();warmTries.clear();warmCourse()}); // the signal is back: pick up where it stopped
 async function guideSaved(G){
   const need=guideTiles(G);let have=0,set=new Set();
   try{set=new Set((await (await caches.open(TILE_CACHE)).keys()).map(r=>r.url))}catch{}
@@ -3109,12 +3149,15 @@ async function guideSave(){
 }
 
 // ---- Course poster: one picture of the course to print or post. Map, every hole, and a code that loads the course into a friend's app. ----
-async function guideMapCanvas(g,G,x,y,w,h){ // the overview map drawn straight onto the poster. Returns false when there is nothing to draw.
+const POSTER_MAP=980/1560; // the poster's map box: height over width
+let posterPhoto=null;      // how the last poster's aerial photo went: {of, got} squares
+async function guideMapCanvas(g,G,x,y,w,h,say){ // the overview map drawn straight onto the poster. Returns false when there is nothing to draw.
   const pts=guidePts(G);if(pts.length<2)return false;
   const F=fitBox(pts,110,h/w),[bx,by,bw]=F.box,k=w/bw,X=p=>x+(p[0]-bx)*k,Y=p=>y+(p[1]-by)*k,P=p=>toXY(p,F.o);
-  const AV=await tilesSettle(()=>aerialTiles(F.box,F.o,bw/360,0,42,true),8000);
+  const ph=await tilesFor(F.box,F.o,42,say),AV=aerialTiles(F.box,F.o,bw/360,0,42,true);
   g.save();g.beginPath();g.roundRect(x,y,w,h,30);g.clip();g.fillStyle="#0d4470";g.fillRect(x,y,w,h);
   let n=0;for(const t of AV.list){if(!t.safe)continue;try{const im=await loadImg(t.url);g.drawImage(im,x+(t.x-bx)*k,y+(t.y-by)*k,t.w*k+1,t.h*k+1);n++}catch{}}
+  posterPhoto={of:ph.of,got:Math.min(n,ph.of)};
   if(n){g.fillStyle="rgba(8,47,78,.22)";g.fillRect(x,y,w,h)}
   g.lineCap="round";
   G.H.forEach((a,i)=>{const b=G.H[i+1];if(!b||!a.basket||!b.tee)return;const A=P(a.basket),B=P(b.tee);
@@ -3136,7 +3179,7 @@ async function guideMapCanvas(g,G,x,y,w,h){ // the overview map drawn straight o
   if(n){g.font="500 22px system-ui, sans-serif";g.fillStyle="rgba(255,255,255,.9)";g.textAlign="right";g.fillText("Imagery: USGS",x+w-20,y+h-20)}
   g.restore();g.textAlign="left";return true;
 }
-async function guidePoster(G){
+async function guidePoster(G,say){posterPhoto=null;
   const W=1700,M=70,MONT="Montserrat, system-ui, sans-serif",SYS="system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif",c=G.c;
   await document.fonts.load("800 40px Montserrat").catch(()=>{});
   const cv=document.createElement("canvas");cv.width=W;cv.height=2400;const g=cv.getContext("2d");
@@ -3151,7 +3194,7 @@ async function guidePoster(G){
   txt([`${G.n} holes`,`par ${G.par}`,G.len?`${ftText(G.len)} (${(G.len/5280).toFixed(2)} mi)`:"",G.hasElev?`▲ ${G.up}′ ▼ ${G.dn}′`:""].filter(Boolean).join("   ·   "),M,262,`600 36px ${SYS}`,"rgba(255,255,255,.92)");
   let y=352;
   // map
-  const mh=980;if(await guideMapCanvas(g,G,M,y,W-2*M,mh))y+=mh+44;
+  const mh=Math.round((W-2*M)*POSTER_MAP);if(await guideMapCanvas(g,G,M,y,W-2*M,mh,say))y+=mh+44;
   // every hole: number, par, distance, hill
   const cols=G.n>18?4:3,rows=Math.ceil(G.n/cols),colW=(W-2*M)/cols,rh=G.n>27?44:50;
   txt("EVERY HOLE",M,y+8,`800 26px ${MONT}`,"#0B416B");y+=40;
@@ -3177,10 +3220,15 @@ async function guidePoster(G){
   const mk=await markImage();if(mk)g.drawImage(mk,W-M-150,y+fh-128,98,70);txt("Powered by DANalytics",W-M-40,y+fh-34,`700 22px ${MONT}`,"rgba(255,255,255,.75)","right");
   y+=fh+M;
   const out=document.createElement("canvas");out.width=W;out.height=y;out.getContext("2d").drawImage(cv,0,0);
-  return{blob:await new Promise(ok=>out.toBlob(ok,"image/png")),whole,w:W,h:y};
+  return{blob:await new Promise(ok=>out.toBlob(ok,"image/png")),whole,w:W,h:y,photo:posterPhoto};
 }
-$("gdposter").onclick=async()=>{const G=guideG,b=$("gdposter");if(!G||b.disabled)return;const was=b.textContent;b.disabled=true;b.textContent="Making the poster…";
-  try{const P=await guidePoster(G);await giveFile(P.blob,fileSlug(G.c.name.replace(/ \(\d+\)$/,"")).replace(/^-+|-+$/g,"")+"-course-guide.png",`${G.c.name}: course guide`)}catch(e){oops(e,"The poster hit a problem")}
+$("gdposter").onclick=async()=>{const G=guideG,b=$("gdposter");if(!G||b.disabled)return;const was=b.textContent,note=()=>$("gdpnote");b.disabled=true;b.textContent="Making the poster…";
+  try{const P=await guidePoster(G,(got,of)=>{if(got>=of)return;b.textContent=`Photo ${got} of ${of}…`;
+      if(note())note().textContent=`Getting the aerial photo for the poster: ${got} of ${of} squares so far. The first time takes a little while. After that the photo is kept on the phone.`});
+    b.textContent="Making the poster…";const ph=P.photo,miss=ph?ph.of-ph.got:0;
+    if(note()&&ph&&ph.of){note().textContent=miss?`The poster is made, but ${miss} of its ${ph.of} photo squares did not arrive (weak signal?). Tap 🖼 Poster again when the signal is better and the map fills in.`:"✓ The poster is made, with the aerial photo of the course.";
+      if(miss)note().scrollIntoView({block:"nearest"})}
+    await giveFile(P.blob,fileSlug(G.c.name.replace(/ \(\d+\)$/,"")).replace(/^-+|-+$/g,"")+"-course-guide.png",`${G.c.name}: course guide`)}catch(e){oops(e,"The poster hit a problem")}
   b.disabled=false;b.textContent=was};
 // ---------- Course editor: new course, edit pars, share, import, delete ----------
 let editKey=null,editRows=[];
@@ -3853,9 +3901,9 @@ function flyToBag(id,k=0){
   setTimeout(()=>{el.classList.remove("fly");el.style.animationDelay="";const B=$("cdbag");B.classList.add("thump");setTimeout(()=>B.classList.remove("thump"),340)},760+k*130);
 }
 // Aerial photos off: stop asking USGS and throw away the squares already saved on this phone
-$("cdaer").onchange=()=>{const on=$("cdaer").checked;ls.set("cg-aerial",on);
-  if(!on){for(const t of TILES.values())if(t.st==="ok")URL.revokeObjectURL(t.url);TILES.clear();tileQ.length=0;try{caches.delete(TILE_CACHE)}catch{}}
-  vb=null;renderMap();$("msg").textContent=on?"Aerial photos are on. They download the next time a map of a course you mapped is on screen.":"Aerial photos are off, and the saved pictures were removed from this phone."};
+$("cdaer").onchange=()=>{const on=$("cdaer").checked;ls.set("cg-aerial",on);warmed.clear();
+  if(!on){for(const t of TILES.values())if(t.st==="ok")URL.revokeObjectURL(t.url);TILES.clear();tileQ.length=0;tileQlow.length=0;try{caches.delete(TILE_CACHE)}catch{}}
+  vb=null;renderMap();if(on)warmCourse();$("msg").textContent=on?"Aerial photos are on. The photos of a course you mapped download when you pick it.":"Aerial photos are off, and the saved pictures were removed from this phone."};
 $("cdsnd").onchange=()=>{ls.set("cg-sound",$("cdsnd").checked);if($("cdsnd").checked)chains(9,.4,.3)};
 $("cdme").onchange=()=>{ls.set("cg-me",$("cdme").value);renderCaddy()};
 $("cddist").oninput=()=>caddyPick(caddyRows);

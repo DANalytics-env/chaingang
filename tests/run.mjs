@@ -5,7 +5,7 @@
 import {spawn} from 'child_process';import fs from 'fs';import path from 'path';
 import {serve} from './server.mjs';
 const here=import.meta.dirname,PORT=+(process.env.PORT||8111),URL=`http://localhost:${PORT}/index.html`;
-const ALL={files:['files.mjs'],round:['round.mjs',URL,'pony','shots/round'],caddy:['caddy.mjs',URL],welcome:['welcome.mjs',URL],ghost:['ghost.mjs',URL],swap:['swap.mjs',URL],share:['share.mjs',URL],cheers:['cheers.mjs',URL],install:['install.mjs',URL],holes:['holes.mjs',URL],recap:['recap.mjs',URL],field:['field.mjs',URL],par:['par.mjs',URL],guide:['guide.mjs',URL],offline:['offline.mjs']};
+const ALL={files:['files.mjs'],round:['round.mjs',URL,'pony','shots/round'],caddy:['caddy.mjs',URL],welcome:['welcome.mjs',URL],ghost:['ghost.mjs',URL],swap:['swap.mjs',URL],share:['share.mjs',URL],cheers:['cheers.mjs',URL],install:['install.mjs',URL],holes:['holes.mjs',URL],recap:['recap.mjs',URL],field:['field.mjs',URL],par:['par.mjs',URL],guide:['guide.mjs',URL],photos:['photos.mjs',URL],offline:['offline.mjs']};
 const want=process.argv.slice(2).length?process.argv.slice(2):Object.keys(ALL);
 fs.mkdirSync(path.join(here,'shots'),{recursive:true});
 const srv=await serve(path.join(here,'..'),PORT);let bad=[];

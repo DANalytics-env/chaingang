@@ -1,7 +1,7 @@
 // Service worker: a small script the browser runs in the background.
 // It saves the app's files on the phone so the scorecard opens with no signal.
 // Change VERSION on every deploy so phones pick up the update, and change the two ?v= numbers in index.html to match.
-const VERSION = "v32";
+const VERSION = "v33";
 const CACHE = "chaingang-" + VERSION;
 // app.css and app.js carry the version number, exactly as index.html asks for them, so a page and its script always match.
 const V = VERSION.slice(1);

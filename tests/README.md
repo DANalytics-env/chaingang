@@ -26,6 +26,7 @@ Run them yourself (needs Node 20.11 or newer and Google Chrome):
 | field | Field practice: mark a tee, walk out (the test moves the GPS), tap each disc, aim line, second set, stats, backup, restore |
 | par | Set a hole's par from the Play screen, with Undo, on a course with basket positions too |
 | guide | The Course guide: the course from above on an aerial photo, the yardage book, photos kept for offline, the poster and its scan code |
+| photos | Aerial photos when the photo service is slow or hiccups: the poster and the share picture wait for their photo, a mapped course's photos are saved ahead of time |
 | offline | The service worker: opens with no signal, updates cleanly |
 
 The one package used (`playwright-core`) only drives Chrome for these tests. It is not part of the app and never reaches a player's phone.

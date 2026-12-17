@@ -37,7 +37,7 @@ function seed({players=1,throws=true}={}){
   localStorage.setItem('cr-draft2',JSON.stringify({course:'jf',date:'2026-12-16',notes:'',throws:[],level:'int',gid:'g1',players:[{name:'Dan',scores:[]}]}));
 }
 let served=0;
-async function phone(opt={},{usgs='cors'}={}){
+async function phone(opt={},{usgs='cors',saver=false}={}){
   const ctx=await b.newContext({viewport:{width:390,height:800},deviceScaleFactor:2,isMobile:true,hasTouch:true,serviceWorkers:'block',timezoneId:'America/Los_Angeles',acceptDownloads:true});
   await ctx.route(u=>!/^http:\/\/localhost/.test(u.href),r=>r.abort());
   const net={usgs,asked:[]};
@@ -49,6 +49,8 @@ async function phone(opt={},{usgs='cors'}={}){
   p.on('console',m=>{if(m.type()==='error'&&!/404|ERR_FAILED|ERR_TUNNEL|Failed to load resource|CORS policy/.test(m.text()))errs.push('CONSOLE '+m.text())});
   await p.addInitScript(`if(!localStorage.getItem('cg-seen-info')){(${seed.toString()})(${JSON.stringify(opt)})}`);
   // "nocors": what the page sees when a server sends pictures but does not allow web pages to read them: a normal fetch fails, a blind one works, <image> still shows it
+  // saver = a phone set to save data: the app then does not save a course's photos ahead of time, so the "Keep this course's photos" button has work to do
+  if(saver)await p.addInitScript(()=>{Object.defineProperty(navigator,'connection',{value:{saveData:true},configurable:true})});
   if(usgs==='nocors')await p.addInitScript(()=>{const f=window.fetch.bind(window);window.fetch=(u,o={})=>/imagery\.nationalmap\.gov/.test(String(u))?(o.mode==='no-cors'?Promise.resolve(new Response(null,{status:200})):Promise.reject(new TypeError('Failed to fetch'))):f(u,o)});
   p.setDefaultTimeout(8000);await p.goto(URL);await p.waitForTimeout(700);
   await p.evaluate(()=>document.querySelectorAll('dialog[open]').forEach(d=>d.close()));
@@ -64,7 +66,7 @@ async function phone(opt={},{usgs='cors'}={}){
 }
 
 console.log('OPENING THE COURSE GUIDE');
-const A=await phone();
+const A=await phone({},{saver:true}); // a phone set to save data: photos are not saved ahead of time here (tests/photos covers that)
 await A.p.evaluate(()=>{const C=JSON.parse(localStorage.getItem('cg-courses'));C.jf.notes={5:'Mando left of the twin pines. Lay up short of the ditch.'};localStorage.setItem('cg-courses',JSON.stringify(C))});
 await A.p.reload();await A.wait(600);await A.p.evaluate(()=>document.querySelectorAll('dialog[open]').forEach(d=>d.close()));
 ok(await A.seen('#guideb')&&/Course guide/.test(await A.text('#guideb')),'the card has a "Course guide" button next to "Course"');
