@@ -11,7 +11,7 @@ const TEE=[39.5,-119.8];
 // a spot so many feet from the tee, at a compass bearing (0 = north, 90 = east)
 const spot=(ft,deg=0)=>{const r=deg*Math.PI/180;return[TEE[0]+ft*Math.cos(r)/364567,TEE[1]+ft*Math.sin(r)/(364567*Math.cos(TEE[0]*Math.PI/180))]};
 function seed({discs=true,two=false}={}){
-  localStorage.setItem('cg-seen-info','true');localStorage.setItem('cg-home-day','x');
+  localStorage.setItem('cg-seen-info','true');localStorage.setItem('cg-home-day','x');localStorage.setItem('cg-fieldhelp','1');
   if(discs)localStorage.setItem('cg-discs',JSON.stringify([
     {id:'d1',name:'Destroyer',type:'driver',speed:12,glide:5,turn:-1,fade:3,bag:true},{id:'d2',name:'Buzzz',type:'midrange',speed:5,glide:4,turn:-1,fade:1,bag:true},
     {id:'d3',name:'Aviar',type:'putter',speed:2,glide:3,turn:0,fade:1,bag:true},{id:'d4',name:'Leopard',type:'fairway',speed:6,glide:5,turn:-2,fade:1,bag:false}]));
@@ -49,7 +49,7 @@ ok(await A.seen('#cdfield'),'the Caddy page has one too');
 await A.tap('#cdfield');
 ok(await A.p.evaluate(()=>document.querySelector('#fieldd').open),'tapping it opens the field practice screen');
 ok(await A.p.evaluate(()=>{const r=document.querySelector('#fieldd').getBoundingClientRect();return r.width>=389&&r.height>=799}),'it fills the whole phone screen');
-ok(await A.p.evaluate(()=>document.querySelectorAll('.fdsteps li').length===3),'it explains the three steps: stand at the tee, throw every disc, walk out and tap each one');
+ok(await A.p.evaluate(()=>document.querySelectorAll('.fdsteps li').length===4),'it explains the steps: stand at the tee, pick a target if you like, throw every disc, walk out and tap each one');
 ok(await A.seen('[data-fd="tee"]')&&/Mark the tee here/.test(await A.text('[data-fd="tee"]')),'one big button: "Mark the tee here"');
 ok(await A.p.evaluate(()=>document.querySelector('[data-fd="tee"]').getBoundingClientRect().height>=70),'the button is big enough to hit with a thumb outdoors');
 ok(/stays on this phone/.test(await A.text('#fdbody')),'it says the location stays on this phone');
@@ -119,7 +119,7 @@ const rows=await A.p.evaluate(()=>fieldRows());
 const sideOf=n=>rows.find(r=>r.disc===n).side;
 ok(near(sideOf('Destroyer'),0,2)&&near(sideOf('Buzzz'),43,3)&&near(sideOf('Aviar'),-25,3),'left and right now come from the aim line: Destroyer on it, Buzzz 43 feet right, Aviar 25 feet left');
 ok(await A.p.evaluate(()=>{const R=[...document.querySelectorAll('#fdboard .dstat')].map(e=>e.textContent);return /flies straight/.test(R[0])&&/finishes 4\d′ right/.test(R[1])&&/finishes 2\d′ left/.test(R[2])}),'the list says it in words: flies straight, finishes 43′ right, finishes 25′ left');
-ok(/spot you aimed at/.test(await A.text('.fdaim')),'the note under the chart says the aim spot is in use, with a way to remove it');
+ok(/Target set/.test(await A.text('.fdaim'))&&await A.seen('[data-fd="noaim"]'),'the target row says the target is in use, with a way to remove it');
 
 console.log('A SECOND SET, THROWN FOREHAND');
 await A.tap('[data-fd="set"]');
@@ -194,7 +194,7 @@ await A.p.screenshot({path:'shots/v31-field-undo.png'});
 await A.p.click('#undob');await A.wait(250);
 ok((await A.field()).length===1&&(await A.field())[0].throws.length===5,'Undo brings the session back with all 5 throws');
 await A.tap('.fdpast [data-fdopen]');
-ok(await A.p.evaluate(()=>document.querySelectorAll('#fdboard .dstat').length===4),'Open shows an earlier session again, chart and list included');
+ok(await A.p.evaluate(()=>document.querySelectorAll('#fdboard .dstat').length===4),'Wrap-up shows an earlier session again, chart and list included');
 await A.tap('[data-fd="new"]');await A.walk(0,0);
 await A.ctx.setGeolocation({latitude:39.6,longitude:-119.9,accuracy:4});await A.wait(300);
 await A.tap('[data-fd="tee"]');await A.settle();

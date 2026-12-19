@@ -661,3 +661,95 @@ dialog .undobar{bottom:calc(16px + env(safe-area-inset-bottom,0px))}
 .recap .rcdisc .bar i{position:absolute;left:0;top:0;bottom:0;border-radius:4px}.recap .rcdisc .bar i.mx{width:3px;background:#fff;left:auto}
 .recap .rcflight{background:#f4f8fb;color:#191919;border-radius:14px;padding:6px;margin-top:10px}
 .recap .rcwho{font:800 15px Montserrat,sans-serif;margin:12px 0 0}
+/* ---- v35: field practice help, target, wrap-up, compare ---- */
+.fdq{min-width:44px;padding:0;font:800 18px Montserrat,sans-serif;border-radius:50%;margin-left:auto}
+.fdhelp{border:2px solid var(--line);border-radius:18px;padding:12px 14px;margin:4px 0 12px;background:color-mix(in srgb,#72AE5A 6%,var(--card));animation:fdpop .45s cubic-bezier(.2,.9,.3,1.3)}
+.fdhelp h3{margin-top:2px!important}
+.fdhelpsvg{display:block;width:100%;max-width:340px;height:auto;margin:4px auto 6px;color:var(--ink)}
+.fdhelp .fdsteps li i{font-style:normal;font-weight:700;color:var(--jun)}
+.fdaim.set{color:var(--ink)}
+.fdaim:not(.set){border:2px dashed #fa6e00;border-radius:14px;padding:8px 10px;color:var(--ink);background:color-mix(in srgb,#fa6e00 7%,var(--card))}
+.fdaim:not(.set) span{flex:1 1 200px}
+.fdpasth{display:flex;justify-content:space-between;align-items:center;gap:8px}.fdpasth button{min-height:36px;font-size:13px}
+.fdwraph{display:flex;align-items:center;gap:12px;margin:2px 0 8px}.fdwraph b{display:block;font:800 21px Montserrat,sans-serif;color:var(--jun)}.fdwraph small{display:block;color:var(--mute);font-size:13px}
+.fdstamp{display:grid;place-items:center;width:52px;height:52px;border-radius:50%;font-size:28px;background:color-mix(in srgb,var(--gold1,#F2A93B) 30%,var(--card));border:3px solid var(--gold1,#F2A93B);animation:fdstamp .6s cubic-bezier(.2,.9,.3,1.5)}
+@keyframes fdstamp{0%{transform:scale(2.2) rotate(-25deg);opacity:0}100%{transform:none;opacity:1}}
+.fdwrap .fdtiles .stat{animation:fdpop .45s cubic-bezier(.2,.9,.3,1.3) backwards}
+.fdwrap .fdtiles .stat:nth-child(2){animation-delay:.06s}.fdwrap .fdtiles .stat:nth-child(3){animation-delay:.12s}.fdwrap .fdtiles .stat:nth-child(4){animation-delay:.18s}.fdwrap .fdtiles .stat:nth-child(5){animation-delay:.24s}.fdwrap .fdtiles .stat:nth-child(n+6){animation-delay:.3s}
+.fdd{display:block;font-style:normal;font-size:11.5px;font-weight:600;color:var(--mute);margin-top:2px}
+.fdd.good{color:var(--good)}.fdd.bad{color:light-dark(#b4442a,#ff9a7a)}
+.fdsay{margin:6px 0 12px;padding-left:20px;font-size:14.5px;line-height:1.45}.fdsay li{margin:4px 0}
+.fdmet{flex-wrap:wrap;margin:2px 0 8px}
+.fddisc{display:flex;gap:8px;align-items:center;font-size:14px;margin:4px 0}.fddisc select{min-height:40px;max-width:70%}
+.fdhl{font-weight:600;margin:8px 0}
+.fdtc .fdtp{cursor:pointer}.fdtc .fdtp:focus{outline:none}.fdtc .fdtp:focus circle:last-of-type{stroke:var(--blue);stroke-width:3}
+.fdtab{width:100%;border-collapse:collapse;font-size:13.5px;margin-top:8px}.fdtab th,.fdtab td{padding:7px 6px;text-align:right;border-bottom:1px solid var(--line)}.fdtab th:first-child,.fdtab td:first-child{text-align:left}
+.fdtab tbody tr{cursor:pointer}.fdtab tbody tr:hover,.fdtab tbody tr:focus{background:color-mix(in srgb,var(--blue) 8%,transparent);outline:none}
+/* ---- v35: course marks and the Caddy card on Play ---- */
+.pspots .mkb{grid-column:1/-1;min-height:46px;border-style:solid;border-color:var(--line);background:var(--card);font-weight:600}
+.mkkinds{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.mkkinds button{min-height:52px;display:grid;justify-items:center;gap:1px;font-size:12.5px;font-weight:700;border-radius:12px;padding:4px}
+.mkkinds button span{font-size:20px;line-height:1}
+.mkkinds button[aria-pressed=true]{background:var(--blue);color:#fff;border-color:var(--blue)}
+.mktxt{display:grid;gap:4px;font-size:13.5px;font-weight:600}.mktxt input{min-height:44px;font-size:16px}
+.mksave{min-height:56px;font-size:17px;font-weight:800;border-radius:14px}
+.mklist{list-style:none;margin:0;padding:0}.mklist li{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:8px;align-items:center;padding:6px 0;border-top:1px solid var(--line)}
+.mklist small{display:block;color:var(--mute);font-size:12.5px}.mkic{font-size:20px;text-align:center}.mklist button{min-height:40px;min-width:40px;padding:0}
+.play .pnote small{color:var(--mute)}
+.play .pnote .phear{min-height:34px;font-size:12.5px;padding:0 10px;margin-top:4px;border-radius:14px}
+.play .pnote div+div{margin-top:3px}
+/* ---- v35 part 2: Customize your Caddy, Your game, tags, voice, dashboard, Player Card ---- */
+.cust{border:1px solid var(--line);border-radius:14px;padding:8px 12px;margin:8px 0;background:var(--card)}
+.cust.on{border-color:color-mix(in srgb,var(--good) 55%,var(--line))}
+.custsw{display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:10px;align-items:center;min-height:52px;cursor:pointer}
+.custic{font-size:22px;text-align:center}.custt b{display:block;font-size:15.5px}.custt small{display:block;color:var(--mute);font-size:13px;line-height:1.3}
+.custsw input{appearance:none;-webkit-appearance:none;width:52px;height:30px;border-radius:15px;background:var(--line);position:relative;cursor:pointer;margin:0;transition:background .15s;flex:none}
+.custsw input::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3);transition:transform .15s}
+.custsw input:checked{background:var(--good)}.custsw input:checked::after{transform:translateX(22px)}
+.custsw input:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.cust details{margin:2px 0 4px 40px;font-size:13.5px;line-height:1.45}.cust summary{cursor:pointer;color:var(--blue);font-weight:600;min-height:32px;display:flex;align-items:center}.cust details p{margin:4px 0}
+.vhelp{list-style:none;margin:6px 0;padding:0;display:grid;gap:6px}.vhelp li{border-left:3px solid var(--good);padding-left:9px}.vhelp b{display:block;font-size:14.5px}.vhelp small{display:block;color:var(--mute);font-size:12.5px;line-height:1.3}
+.cdgame{display:grid;gap:10px;margin-top:8px}
+.gcard{border:1px solid var(--line);border-radius:14px;padding:10px 12px;background:var(--card)}
+.gcard h4{margin:0 0 6px;font:800 15px Montserrat,system-ui,sans-serif;color:var(--jun)}.gcard .note{margin:0;font-size:13.5px}.gcard .tst{margin:4px 0 8px}
+.gbar{display:grid;grid-template-columns:minmax(74px,36%) minmax(0,1fr) auto;gap:8px;align-items:center;font-size:13.5px;margin:5px 0}
+.gbar span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.gbar span small{color:var(--mute)}
+.gbar i{display:block;height:12px;border-radius:6px;background:color-mix(in srgb,var(--ink) 9%,transparent);overflow:hidden}.gbar i b{display:block;height:100%;border-radius:6px 4px 4px 6px;background:var(--blue)}
+.gbar em{font-style:normal;font-weight:700;min-width:44px;text-align:right}.gbar em small{font-weight:500;color:var(--mute)}
+.gbig{display:flex;gap:12px;align-items:center}.gbig b{font:800 34px Montserrat,sans-serif;color:var(--jun);flex:none;white-space:nowrap}.gbig span{flex:1;min-width:0}.gbig span{font-size:13.5px;color:var(--mute);line-height:1.3}
+.gnow{margin:0 0 6px;font-weight:600;font-size:14px}
+.tags{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px;font-size:13px}.tags span{flex-basis:100%;color:var(--mute);font-weight:600}
+.tags button{min-height:42px;padding:0 12px;border-radius:21px;font-size:13.5px;font-weight:600}.tags button[aria-pressed=true]{background:var(--blue);color:#fff;border-color:var(--blue)}
+.feel{display:grid;gap:6px;font-weight:600;font-size:14.5px}.feel>div{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.feel button{min-height:60px;display:grid;justify-items:center;align-content:center;padding:2px;border-radius:14px}.feel button b{font-size:24px;line-height:1.1}.feel button small{font-size:11px;font-weight:600;color:var(--mute)}
+.feel button[aria-pressed=true]{background:color-mix(in srgb,var(--good) 22%,var(--card));border-color:var(--good)}
+.pear{align-self:center;min-height:38px;padding:0 14px;border-radius:19px;font-size:13px;font-weight:700;border:2px solid var(--good);background:color-mix(in srgb,var(--good) 12%,var(--card));margin:0 auto;display:block}
+.pear[hidden]{display:none}.pear.off{border-color:var(--line);background:var(--card);color:var(--mute)}
+.pear.hit{animation:fdpop .4s;background:var(--good);color:#fff}
+.pear:not(.off)::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:#e23c3c;margin-right:6px;animation:earblink 1.4s infinite}
+@keyframes earblink{50%{opacity:.25}}
+.play .pnote .pwx{font-weight:600;color:var(--ink)}
+.fdshape{margin-top:6px}
+.fdpt{cursor:pointer}.fdpt.sel,.fdpt.sel circle{stroke:#fa6e00;stroke-width:3;stroke-opacity:1}
+.fdoval{pointer-events:none}
+.fddet:empty{display:none}.fddet{margin:8px 0}
+.fddetc{display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:10px;align-items:start;border:2px solid #fa6e00;border-radius:14px;padding:10px;background:color-mix(in srgb,#fa6e00 6%,var(--card));font-size:13.5px;line-height:1.4;animation:fdpop .3s}
+.fddetc b{font-size:16px}.fddetc small{display:block;color:var(--mute)}.fddetc .dmini{width:32px;height:32px;margin:0}
+.fddx{display:grid;gap:6px}.fddx button{min-height:38px;min-width:38px;padding:0}
+.fdfilt{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:4px 0 8px;font-size:14px}.fdfilt select{min-height:40px}
+.fdleg{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12.5px;margin-top:6px;justify-content:center}.fdleg i{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:5px;border:1px solid rgba(11,65,107,.35);vertical-align:-1px}.fdleg small{color:var(--mute)}
+.fdgauges{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.fdgauge{position:relative;text-align:center;color:var(--ink)}.fdgauge svg{display:block;width:100%;max-width:170px;margin:0 auto}
+.fdgauge b{display:block;font:800 26px Montserrat,sans-serif;margin-top:-34px}.fdgauge span{display:block;font-size:13.5px;font-weight:700;margin-top:6px}.fdgauge small{display:block;font-weight:500;color:var(--mute);font-size:12px}
+.fdfore{border-left:4px solid var(--good);padding:6px 10px;margin:8px 0;font-weight:600;font-size:14.5px;background:color-mix(in srgb,var(--good) 8%,transparent);border-radius:0 10px 10px 0}
+.fdfore.bad{border-color:#d0603f;background:color-mix(in srgb,#d0603f 8%,transparent)}.fdfore small{display:block;font-weight:500;color:var(--mute);font-size:12.5px}
+.pcimg{display:block;width:100%;max-width:340px;height:auto;margin:0 auto;border-radius:14px;box-shadow:0 6px 24px rgba(0,0,0,.25)}
+.mkme,.hnme{font-size:13.5px}
+
+/* v35: quick setups for Customize your Caddy */
+.custsets{display:grid;gap:8px;margin:8px 0}
+.custsets button{display:grid;grid-template-columns:34px minmax(0,1fr);column-gap:8px;align-items:center;text-align:left;min-height:56px;padding:8px 12px;border-radius:14px;border:2px solid var(--line);background:var(--card)}
+.custsets button span{grid-row:1/3;font-size:24px;text-align:center}.custsets button b{font:800 15px Montserrat,system-ui,sans-serif}.custsets button small{color:var(--mute);font-size:13px;line-height:1.25}
+.custsets button[aria-pressed="true"]{border-color:var(--good);background:color-mix(in srgb,var(--good) 12%,var(--card))}
+.custsets button[aria-pressed="true"] b::after{content:" ✓";color:var(--good)}
+.cdstart .note{margin-bottom:4px}

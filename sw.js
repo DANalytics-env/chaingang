@@ -1,7 +1,7 @@
 // Service worker: a small script the browser runs in the background.
 // It saves the app's files on the phone so the scorecard opens with no signal.
 // Change VERSION on every deploy so phones pick up the update, and change the two ?v= numbers in index.html to match.
-const VERSION = "v33";
+const VERSION = "v35";
 const CACHE = "chaingang-" + VERSION;
 // app.css and app.js carry the version number, exactly as index.html asks for them, so a page and its script always match.
 const V = VERSION.slice(1);
@@ -31,7 +31,8 @@ self.addEventListener("fetch", e => {
   if (e.request.method !== "GET") return;
   const url = new URL(e.request.url);
   // The shared course library and the review page always go straight to the network: never answered from the saved copy
-  if (url.origin === location.origin && (url.pathname.startsWith("/api/") || url.pathname.startsWith("/.netlify/") || url.pathname.endsWith("/admin.html"))) return;
+  // (data/library = the course library kept as files: the app keeps its own copy of the list for when there is no signal)
+  if (url.origin === location.origin && (url.pathname.startsWith("/api/") || url.pathname.startsWith("/.netlify/") || url.pathname.endsWith("/admin.html") || url.pathname.includes("/data/library"))) return;
   if (e.request.mode === "navigate") {
     // The page itself: try the network first for the newest version, fall back to the saved copy
     // On a course the signal is often one weak bar: the network neither answers nor fails, it just hangs.

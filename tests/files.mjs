@@ -12,4 +12,11 @@ const js=fs.readFileSync(root+'/app.js','utf8');
 ok(/const GOOGLE_CLIENT_ID="[^"]*";/.test(js)&&/const LIBRARY_API="[^"]*";/.test(js),'the feature switches are present in app.js');
 const ids=[...html.matchAll(/\sid="([^"]+)"/g)].map(m=>m[1]),dup=[...new Set(ids.filter((x,i)=>ids.indexOf(x)!==i))];
 ok(!dup.length,'no element id is used twice in index.html'+(dup.length?': '+dup.join(', '):''));
+// the course library: a list, and one file per course that says the same
+let lib=null,libBad=[];try{lib=JSON.parse(fs.readFileSync(root+'/data/library.json','utf8'))}catch{}
+if(lib&&Array.isArray(lib.courses))for(const c of lib.courses){let f=null;try{f=JSON.parse(fs.readFileSync(root+'/data/library/'+c.id+'.json','utf8'))}catch{}
+  const P=f&&f.course&&Array.isArray(f.course.par)?f.course.par:null;
+  if(!Number.isInteger(c.id)||!c.name||!P||f.id!==c.id||f.v!==c.v||P.length!==c.holes||P.reduce((a,b)=>a+b,0)!==c.par||(c.lat!=null&&!(Math.abs(c.lat)<=90&&Math.abs(c.lon)<=180)))libBad.push(c.id+' '+c.name)}
+ok(!!lib&&Array.isArray(lib.courses)&&!libBad.length&&new Set(lib.courses.map(c=>c.id)).size===lib.courses.length,`the course library lists ${lib&&lib.courses?lib.courses.length:'?'} course(s), each with a matching file`+(libBad.length?': wrong '+libBad.join(', '):''));
+ok(/<form name="course-share"[^>]*data-netlify="true"/.test(html)&&['subject','course-name','summary','mapped-by','update-of','link','course','bot-field'].every(n=>html.includes('name="'+n+'"')),'the "course-share" form Netlify needs is in index.html with every field the app sends');
 console.log(fails?`\n${fails} CHECK(S) FAILED`:'\nALL CHECKS PASSED');process.exit(fails?1:0);

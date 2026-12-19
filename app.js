@@ -7,9 +7,15 @@ const DONATE_URL="";
 const APP_URL="https://chaingang.danalytics.tech/";
 // THE MAKER'S MARK ON THE BAG: "patch" sews a small "Powered by DANalytics" label on the bag in the Caddy. "" leaves the bag plain.
 const BAG_MARK="patch";
-// SHARED COURSE LIBRARY: set this to "/api" once the Netlify functions and the Neon database are connected.
-// While it's empty, the app never contacts a server about courses and the library buttons stay hidden.
+// SHARED COURSE LIBRARY, two ways to run it:
+// LIBRARY_FILE (on now): the library is plain files on this site. data/library.json is the list, data/library/<id>.json is one course.
+//   "Share with everyone" sends a course through a Netlify form to the person who looks after the library, who adds the good ones to those files.
+// LIBRARY_API: set this to "/api" once the Netlify functions and the Neon database are connected. It then takes over from the files.
+// With both empty, the app never contacts a server about courses and the library buttons stay hidden.
 const LIBRARY_API="";
+const LIBRARY_FILE="data/library.json";
+const LIB_ON=!!(LIBRARY_API||LIBRARY_FILE);
+const libURL=id=>LIBRARY_API?LIBRARY_API+"/courses?id="+id:LIBRARY_FILE.replace(/\.json$/,"/"+id+".json");
 // GOOGLE DRIVE BACKUP: paste your Google "OAuth client ID" here (it ends in .apps.googleusercontent.com).
 // It is not a password and is safe in public code. While it's empty, the app never talks to Google.
 const GOOGLE_CLIENT_ID="";
@@ -133,7 +139,7 @@ function strokes(names,course,idx,list,lk="all"){
 }
 
 function fillCourses(){
-  $("course").innerHTML=Object.entries(COURSES).map(([k,c])=>`<option value="${esc(k)}">${esc(courseLabel(c))}</option>`).join("")+(LIBRARY_API?`<option value="__lib">🌍 Find a course…</option>`:"")+`<option value="__swap">🔁 Swap courses with a friend…</option><option value="__new">+ New course…</option>`;
+  $("course").innerHTML=Object.entries(COURSES).map(([k,c])=>`<option value="${esc(k)}">${esc(courseLabel(c))}</option>`).join("")+(LIB_ON?`<option value="__lib">🌍 Find a course…</option>`:"")+`<option value="__swap">🔁 Swap courses with a friend…</option><option value="__new">+ New course…</option>`;
 }
 fillCourses();
 if(!COURSES[draft.course])draft.course="stadium";
@@ -202,6 +208,72 @@ const FT_PER_DEG=364000;
 const toXY=(ll,o)=>[(ll[1]-o[1])*FT_PER_DEG*Math.cos(o[0]*Math.PI/180),(o[0]-ll[0])*FT_PER_DEG];
 const feet=(a,b)=>{const R=20902231,p1=a[0]*Math.PI/180,p2=b[0]*Math.PI/180,dp=p2-p1,dl=(b[1]-a[1])*Math.PI/180;
   return Math.round(2*R*Math.asin(Math.sqrt(Math.sin(dp/2)**2+Math.cos(p1)*Math.cos(p2)*Math.sin(dl/2)**2)))};
+// ---------- Course marks: a mando, a sign, OB, a hazard... saved on the hole at its GPS spot ----------
+// c.marks = {hole: [{id, k: kind, pt:[lat,lon], txt}]}. They travel with the course (share, backup, library),
+// show on the hole map and in the Course guide, and the Caddy reads them out as you walk up to the hole.
+const MARK_KINDS={mando:["↪","Mando"],sign:["🪧","Sign"],ob:["🚧","OB line"],water:["💧","Water"],tree:["🌳","Tree"],gap:["🚪","Gap"],drop:["⬇","Drop zone"],hazard:["⚠","Hazard"],other:["📍","Note"]};
+const MK_HINT={mando:"e.g. pass it on the right",sign:"e.g. the 250 ft sign",ob:"e.g. the road on the left is OB",water:"e.g. pond short of the basket",tree:"e.g. big pine guards the left",gap:"e.g. low gap, about 10 ft wide",drop:"e.g. use it if you go in the water",hazard:"e.g. poison oak, cactus",other:"anything worth knowing"};
+const markKind=k=>MARK_KINDS[k]||MARK_KINDS.other;
+const holeMarks=(c,i)=>((c&&c.marks)||{})[i+1]||[];
+// Where a mark sits on a hole: feet from the tee, feet to the basket, and which side of the tee-to-basket line
+function markInfo(m,X){
+  const tee=X&&X.tee,bk=X&&X.basket,o={};
+  if(tee)o.fromTee=feet(tee,m.pt);if(bk)o.toBasket=feet(m.pt,bk);
+  if(tee&&bk){const a=toXY(bk,tee),b=toXY(m.pt,tee),L=Math.hypot(a[0],a[1]);if(L>1){const s=(a[0]*b[1]-a[1]*b[0])/L;o.side=Math.abs(s)<15?"":s>0?"right":"left"}}
+  return o}
+function markWords(m,X){const [ic,l]=markKind(m.k),o=markInfo(m,X),bits=[];
+  if(o.fromTee!=null)bits.push(`${o.fromTee}′ from the tee`);else if(o.toBasket!=null)bits.push(`${o.toBasket}′ from the basket`);
+  if(o.side)bits.push(`on the ${o.side}`);
+  return{ic,l,txt:m.txt||"",where:bits.join(", "),o}}
+// What leaves the phone when a course is shared: marks and notes flagged "just for me" stay behind
+const shareMarks=c=>{const o={};for(const [h,L] of Object.entries((c&&c.marks)||{})){const M=(L||[]).filter(m=>m&&!m.me).map(({me,...m})=>m);if(M.length)o[h]=M}return o};
+const shareNotes=c=>Object.fromEntries(Object.entries((c&&c.notes)||{}).filter(([h])=>!((c.noteMe||{})[h])));
+const sortedMarks=(c,i,X)=>holeMarks(c,i).map(m=>({m,w:markWords(m,X)})).sort((a,b)=>(a.w.o.fromTee??1e9)-(b.w.o.fromTee??1e9));
+// A backup or a shared course: tidy its marks (only known kinds, real points, short text)
+function cleanMarks(src,n){const out={};if(!src||typeof src!=="object"||Array.isArray(src))return out;
+  for(const [h,L] of Object.entries(src)){if(!/^\d{1,2}$/.test(h)||+h<1||+h>n||!Array.isArray(L))continue;
+    const M=L.slice(0,30).map(m=>m&&Array.isArray(m.pt)&&m.pt.length>=2&&m.pt.slice(0,2).every(v=>typeof v==="number"&&Number.isFinite(v))&&Math.abs(m.pt[0])<=90&&Math.abs(m.pt[1])<=180
+      ?{id:String(m.id||"m"+Math.random().toString(36).slice(2,9)).slice(0,24),k:MARK_KINDS[m.k]?m.k:"other",pt:m.pt.slice(0,2).map(v=>+(+v).toFixed(7)),...(typeof m.txt==="string"&&m.txt.trim()?{txt:m.txt.replace(/\s+/g," ").trim().slice(0,80)}:{}),...(m.me===true?{me:true}:{})}:null).filter(Boolean);
+    if(M.length)out[h]=M}
+  return out}
+// Add marks from another copy of the course, skipping ones already here (same id, or the same kind within 10 ft). Returns how many were added.
+function mergeMarks(into,from){let n=0;
+  for(const [h,L] of Object.entries((from&&from.marks)||{})){if(!Array.isArray(L))continue;into.marks=into.marks||{};const mine=(into.marks[h]=into.marks[h]||[]);
+    for(const m of L)if(m&&m.pt&&!mine.some(x=>x.id===m.id||(x.k===m.k&&feet(x.pt,m.pt)<10))){mine.push(m);n++}}
+  return n}
+// The sheet on the Play screen: pick what is here, add a note, save it at your GPS spot
+let mkKind="mando",mkBusy=false,mkMsg="",mkTxt="",mkMe=false;
+function renderMarks(){
+  const c=COURSES[draft.course],i=sel,L=sortedMarks(c,i,hp(i));
+  $("pmores").innerHTML=`<div class="sheet mksheet" role="dialog" aria-label="Mark a spot on hole ${i+1}"><h2>📌 Mark a spot on hole ${i+1}</h2>
+    <p class="note">Stand at the sign, mando, tree or hazard and tap Save. The spot is saved with the course, with its distance from the tee, and the Caddy tells you about it when you walk up to this hole.</p>
+    <div class="mkkinds" role="group" aria-label="What is here">${Object.entries(MARK_KINDS).map(([k,[ic,l]])=>`<button type="button" data-mk="${k}" aria-pressed="${k===mkKind}"><span aria-hidden="true">${ic}</span>${l}</button>`).join("")}</div>
+    <label class="mktxt">Note (optional)<input id="mktxt" maxlength="80" autocomplete="off" placeholder="${esc(MK_HINT[mkKind])}" value="${esc(mkTxt)}"></label>
+    <label class="chk mkme"><input type="checkbox" id="mkme"${mkMe?" checked":""}> 🔒 Just for me (leave it out when I share this course)</label>
+    <button type="button" class="primary mksave" data-mksave${mkBusy?" disabled":""}>${mkBusy?"Getting GPS fix…":`📍 Save the ${esc(markKind(mkKind)[1].toLowerCase())} here`}</button>
+    <div class="fdmsg" id="mkmsg" role="status">${esc(mkMsg)}</div>
+    ${L.length?`<h3>On this hole</h3><ul class="mklist">${L.map(({m,w})=>`<li><span class="mkic" aria-hidden="true">${w.ic}</span><span><b>${esc(w.l)}</b>${w.txt?" · "+esc(w.txt):""}<small>${esc(w.where||"spot saved")}${m.me?" · 🔒 just for me":""}</small></span><button type="button" data-mkdel="${esc(m.id)}" aria-label="Delete ${esc(w.l)}">🗑</button></li>`).join("")}</ul>`:""}
+    <div class="act"><button type="button" id="pmclose">Done</button></div></div>`;
+}
+function openMarks(){mkMsg="";mkTxt="";$("pmores").hidden=false;renderMarks()}
+async function saveMark(){
+  if(mkBusy)return;const key=draft.course,i=sel,txt=mkTxt.trim(),k=mkKind;mkBusy=true;mkMsg="";renderMarks();
+  try{const f=await getFix(),c=COURSES[key];if(!c)throw new Error("That course is gone.");
+    const m={id:"m"+Date.now().toString(36)+Math.random().toString(36).slice(2,5),k,pt:f.pt.slice(0,2),...(txt?{txt:txt.slice(0,80)}:{}),...(mkMe?{me:true}:{})};
+    c.marks=c.marks||{};(c.marks[i+1]=c.marks[i+1]||[]).push(m);saveCourses();
+    const w=markWords(m,hp(i));mkTxt="";mkMsg=`Saved: ${w.l}${w.where?", "+w.where:""}.${f.acc>50?` GPS was rough here (about ±${f.acc}′).`:""}`;if(navigator.vibrate)navigator.vibrate(30);
+    renderMap();renderPlay();
+  }catch(e){mkMsg=e.message||"Couldn't get a GPS fix. Try again in the open."}
+  mkBusy=false;if(!$("pmores").hidden&&$("pmores").querySelector(".mksheet"))renderMarks();
+}
+function deleteMark(id){
+  const c=COURSES[draft.course],h=sel+1,L=(c.marks||{})[h]||[],m=L.find(x=>x.id===id);if(!m)return;
+  c.marks[h]=L.filter(x=>x!==m);if(!c.marks[h].length)delete c.marks[h];saveCourses();mkMsg="";renderMarks();renderMap();renderPlay();
+  showUndo(`Deleted the ${markKind(m.k)[1].toLowerCase()} on hole ${h}.`,()=>{c.marks=c.marks||{};(c.marks[h]=c.marks[h]||[]).push(m);saveCourses();if(!$("pmores").hidden&&$("pmores").querySelector(".mksheet"))renderMarks();renderMap();renderPlay()},$("play"));
+}
+// The pins on a map. P turns a map point into drawing units; u is the drawing units per screen pixel.
+function marksSVG(L,P,u){return L.map(m=>{const q=P(m.pt),[ic,l]=markKind(m.k);
+  return `<g class="mkpin"><circle cx="${q[0]}" cy="${q[1]}" r="${10*u}" fill="#fff" stroke="#0B416B" stroke-width="${1.6*u}"/><text x="${q[0]}" y="${q[1]+4*u}" text-anchor="middle" font-size="${11*u}">${ic}</text><title>${esc(l)}${m.txt?": "+esc(m.txt):""}</title></g>`}).join("")}
 let vb=null,vbAnim=0;
 function setViewBox(svg,t){ // glide between views
   const reduce=matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -392,7 +464,7 @@ function renderMap(){
     if(w/h<W/H)w=h*W/H;else h=w*H/W;w*=1.35;h*=1.35;return[cx-w/2,cy-h/2,w,h]};
   const cur=holes.includes(sel+1)?g[sel+1]:null,TH=(draft.throws||[]).filter(t=>t.h===sel),GT=cur&&!wholeCourse?ghostThrows(sel):[],
     HEAT=heatOn&&cur&&!wholeCourse?heatLayer(o,1):null,
-    focus=wholeCourse||!cur?all:[cur.tee,cur.basket,me&&cur.basket?me:null,...TH.map(t=>t.to),...GT.map(t=>t.to),...(HEAT&&HEAT.pts||[])].filter(Boolean);
+    focus=wholeCourse||!cur?all:[cur.tee,cur.basket,me&&cur.basket?me:null,...TH.map(t=>t.to),...GT.map(t=>t.to),...(HEAT&&HEAT.pts||[]),...holeMarks(c,sel).map(m=>m.pt)].filter(Boolean);
   const view=box(focus);
   // on the play screen the distance sits on top of the map: leave room for it so it never hides the basket
   if($("play").open){const k=1.42;view[0]-=view[2]*(k-1)/2;view[1]-=view[3]*(k-1)*.92;view[2]*=k;view[3]*=k}
@@ -466,6 +538,7 @@ function renderMap(){
   // the hole's other basket positions, faint, tap one to switch
   if(cur&&!wholeCourse){const X=hp(sel);if(X.list)for(const q of X.list){if(q===X.pos||!q.basket)continue;const Q=toXY(q.basket,o);
     out+=`<g data-mappos="${esc(q.id)}" style="cursor:pointer"><circle cx="${Q[0]}" cy="${Q[1]}" r="${10*u}" fill="#fff" fill-opacity=".85" stroke="#0B416B" stroke-width="${1.5*u}" stroke-dasharray="${3*u} ${2*u}"/><text x="${Q[0]}" y="${Q[1]+4*u}" text-anchor="middle" font-size="${11*u}" font-weight="800" font-family="Montserrat,sans-serif" fill="#0B416B">${esc(q.id)}</text><title>Basket ${esc(q.id)}: tap to use</title></g>`}}
+  if(cur&&!wholeCourse)out+=marksSVG(holeMarks(c,sel),p=>toXY(p,o),u);
   if(me){const M=toXY(me,o);
     if(cur&&cur.basket){const B=toXY(cur.basket,o);out+=`<line x1="${M[0]}" y1="${M[1]}" x2="${B[0]}" y2="${B[1]}" stroke="var(--blue-l)" stroke-width="2.5" stroke-dasharray="2 5" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`}
     out+=`<circle cx="${M[0]}" cy="${M[1]}" r="${16*u}" fill="var(--blue-l)" opacity=".25"/><circle cx="${M[0]}" cy="${M[1]}" r="${7*u}" fill="var(--blue)" stroke="#fff" stroke-width="${2.5*u}"/>`}
@@ -559,6 +632,8 @@ $("save").onclick=()=>{
   const names=new Set(r.players.map(p=>p.name)),th=(draft.throws||[]).filter(t=>ON.has(t.h)&&names.has(t.p));if(th.length)r.throws=th;
   const el={};for(const i of ON){const e=holeElev(i+1);if(e&&e.src!=="phone")el[i+1]=Math.round(e.pts[e.pts.length-1]-e.pts[0])}if(Object.keys(el).length)r.elev=el;
   if(draft.game)r.game=draft.game;
+  if(draft.feel){r.feel=draft.feel;delete draft.feel}
+  {const W=con("weather")&&wxFresh();if(W)r.wx={temp:W.temp,wind:W.wind,gust:W.gust,dir:W.dir}}
   // round facts: first and last moment anything was scored or thrown, and the ground covered
   const stamps=[...Object.values(draft.st||{}),...th.map(t=>t.t)].filter(Number.isFinite);
   if(stamps.length>1){r.t0=Math.min(...stamps);r.t1=Math.max(...stamps)}
@@ -667,7 +742,7 @@ async function mergeBackup(data,auto){
   let nc=0,np=0,npr=0;
   for(const [k,c] of Object.entries(data.courses||{})){if(!c||!Array.isArray(c.par))continue;
     if(!COURSES[k]){COURSES[k]={...c,gps:c.gps||{},notes:c.notes||{},ft:c.ft||c.par.map(()=>0),pos:c.pos||{},lastPos:c.lastPos||{},teeElev:c.teeElev||{}};nc++}
-    else{const m=COURSES[k];for(const [h,g] of Object.entries(c.gps||{}))m.gps[h]={...g,...(m.gps[h]||{})};for(const [h,t] of Object.entries(c.notes||{}))if(!m.notes[h])m.notes[h]=t}}
+    else{const m=COURSES[k];for(const [h,g] of Object.entries(c.gps||{}))m.gps[h]={...g,...(m.gps[h]||{})};for(const [h,t] of Object.entries(c.notes||{}))if(!m.notes[h])m.notes[h]=t;mergeMarks(m,{marks:cleanMarks(c.marks,m.par.length)})}}
   saveCourses();fillCourses();
   if(Array.isArray(data.practice)){const P=practice(),seen=new Set(P.map(x=>x.t+"|"+x.p)),add=data.practice.filter(x=>x&&x.p&&Number.isFinite(x.d)&&!seen.has(x.t+"|"+x.p)).map(x=>({p:String(x.p).slice(0,40),d:+x.d,m:x.m?1:0,t:+x.t||0}));
     npr=add.length;if(npr)ls.set("cg-practice",[...P,...add])}
@@ -801,8 +876,8 @@ async function gPut(name,folder,text){const f=await gFind(name,folder);if(f){awa
 
 // Every marked throw as a table (used by the data tables, the Excel and CSV files and the Google sheet)
 function throwTable(T){
-  const cols=["round_id","date","course","layout","level","player","hole","basket","par","hole_elev_ft","hole_score","throw_no","shot_type","disc","start_lat","start_lon","end_lat","end_lon","distance_ft","to_basket_before_ft","to_basket_after_ft","elev_change_ft","gps_accuracy_ft","putt_circle","putt_made","side_ft","disc_type","disc_brand","disc_weight_g","disc_speed","disc_glide","disc_turn","disc_fade","timestamp"];
-  const rows=T.map(t=>{const d=t.disc&&discBy(t.disc)||{};return [t.round,t.date,t.courseName,t.layout,t.level,t.p,t.h+1,t.pos,t.par,t.holeElev,t.score,t.n,t.kind,t.disc||"",t.from&&t.from[0],t.from&&t.from[1],t.to&&t.to[0],t.to&&t.to[1],t.ft,t.before,t.left,t.dz,t.acc,t.circle||"",t.kind==="putt"?(t.made?"TRUE":"FALSE"):"",t.side,d.type||"",d.brand||"",d.weight??"",d.speed??"",d.glide??"",d.turn??"",d.fade??"",Number.isFinite(t.t)?new Date(t.t).toISOString():""]});
+  const cols=["round_id","date","course","layout","level","player","hole","basket","par","hole_elev_ft","hole_score","throw_no","shot_type","disc","start_lat","start_lon","end_lat","end_lon","distance_ft","to_basket_before_ft","to_basket_after_ft","elev_change_ft","gps_accuracy_ft","putt_circle","putt_made","side_ft","disc_type","disc_brand","disc_weight_g","disc_speed","disc_glide","disc_turn","disc_fade","timestamp","landed_in","shot_shape","wind_mph","wind","temp_f"];
+  const rows=T.map(t=>{const d=t.disc&&discBy(t.disc)||{};return [t.round,t.date,t.courseName,t.layout,t.level,t.p,t.h+1,t.pos,t.par,t.holeElev,t.score,t.n,t.kind,t.disc||"",t.from&&t.from[0],t.from&&t.from[1],t.to&&t.to[0],t.to&&t.to[1],t.ft,t.before,t.left,t.dz,t.acc,t.circle||"",t.kind==="putt"?(t.made?"TRUE":"FALSE"):"",t.side,d.type||"",d.brand||"",d.weight??"",d.speed??"",d.glide??"",d.turn??"",d.fade??"",Number.isFinite(t.t)?new Date(t.t).toISOString():"",t.lie||"",t.shape||"",t.wind?t.wind.s:"",t.wind?t.wind.r:"",t.wind&&t.wind.f!=null?t.wind.f:""]});
   return{cols,rows};
 }
 // The stats sheet: tidy tables (one row per thing, one column per fact), which is the shape Sheets, Excel, R and Tableau all like best
@@ -980,6 +1055,7 @@ async function renderHoleTools(){
   $("mtee").textContent=g.tee?"⛳ Tee marked ✓":"⛳ Mark tee here";$("mtee").classList.toggle("set",!!g.tee);
   $("mbasket").textContent=g.basket?"🥏 Basket marked ✓":"🥏 Mark basket here";$("mbasket").classList.toggle("set",!!g.basket);
   if(document.activeElement!==$("hnotes"))$("hnotes").value=c.notes[h]||"";
+  $("hnme").checked=!!(c.noteMe||{})[h];
   const token=++toolsToken;let blob=null;
   try{blob=await photoDB.get(photoKey(draft.course,h))}catch{}
   if(token!==toolsToken)return; // the user moved to another hole while this loaded
@@ -1034,7 +1110,7 @@ function lieOf(h,pn){ // where this player's disc is now on hole h
 // When live distance is on, use its next GPS reading (asking for a second one at the same time can stall on some phones)
 let lastFix=null,fixWaiters=[];
 const fixOf=p=>({pt:[+p.coords.latitude.toFixed(7),+p.coords.longitude.toFixed(7),...(p.coords.altitude!=null?[Math.round(p.coords.altitude*3.28084*10)/10]:[])],acc:Math.round(p.coords.accuracy*3.28084)});
-function gotFix(p){lastFix={...fixOf(p),t:Date.now()};const w=fixWaiters;fixWaiters=[];w.forEach(f=>f(lastFix))}
+function gotFix(p){lastFix={...fixOf(p),t:Date.now()};wxSoon(lastFix.pt);const w=fixWaiters;fixWaiters=[];w.forEach(f=>f(lastFix))}
 function getFix(){
   if(watchId!==null)return new Promise(ok=>{let done=false;const fin=f=>{if(!done){done=true;ok(f)}};fixWaiters.push(fin);
     setTimeout(()=>{if(lastFix&&Date.now()-lastFix.t<60000)fin(lastFix)},2500);setTimeout(()=>fin(null),20000)}).then(f=>f||Promise.reject(new Error("Couldn't get a GPS fix. Try again in the open.")));
@@ -1053,13 +1129,15 @@ function addThrow(o){
   const pl=draft.players[thrower()],h=sel,L=myThrows(h,pl.name);
   const t={id:"t"+Date.now().toString(36)+Math.random().toString(36).slice(2,5),p:pl.name,h,n:L.length+1,t:Date.now(),...(curDisc()?{disc:curDisc()}:{}),...o};
   if(!t.kind)t.kind=t.n===1?"drive":"approach";
+  if(t.kind!=="putt"){Object.assign(t,windOf(t.from,t.to)); // the wind at this moment, when live weather is on
+    if(voiceTags&&Date.now()-voiceTags.t<45000){const {t:_,...tags}=voiceTags;Object.assign(t,tags)}voiceTags=null}
   const was=holeDone(h);
   draft.throws.push(t);
   // a made throw finishes the hole: fill in the score from the throws (tap − or + to fix it)
   autoScore(pl,h);
   if(t.made)$("msg").textContent=`${pl.name}: ${pl.scores[h]} on #${h+1}, counted from your throws.`;
   saveDraft();renderCard();if(t.made)cheerSoon(draft.players.indexOf(pl),h,350);
-  if(!was&&holeDone(h)&&!(t.made&&pl.scores[h]===1))startAuto(); // not after an ace: let the party play
+  if(!was&&holeDone(h)){if(!(t.made&&pl.scores[h]===1))startAuto();setTimeout(holeFinished,60)} // not after an ace: let the party play
   return t;
 }
 async function markThrow(ev,opt={}){
@@ -1098,7 +1176,7 @@ function bump(j,i,d){
   const was=holeDone(i);
   if(!s){if(d<0)return;const n=myThrows(i,p.name).length+penOf(p.name,i);s=Math.max(par,n?n+1:0)}else s=Math.max(0,s+d);
   p.scores[i]=s;stamp(p.name,i);saveDraft();renderCard();cheerSoon(j,i);
-  if(!was&&holeDone(i))startAuto();
+  if(!was&&holeDone(i)){startAuto();setTimeout(holeFinished,60)} // after the "#msg" copy reaches the Play screen
 }
 function putt(made,circle){
   const pl=draft.players[thrower()],h=sel,X=hp(h),from=lieOf(h,pl.name),d=from&&X.basket?feet(from,X.basket):null;
@@ -1130,7 +1208,7 @@ function renderThrows(){
     if(pen)html+=`<button class="undo" data-pen="-1">−1 penalty</button>`;
     html+=`</div>`;
   }
-  html+=throwList(L);
+  html+=throwList(L)+tagRows(L);
   if(!L.length)html+=`<small style="color:var(--mute)">${X.tee?"Throw from the tee, walk to your disc, then tap Mark throw. The app measures it by GPS. Your score is filled in when the disc goes in the basket.":"No tee spot yet for this hole: stand on the tee pad and tap Mark tee here."}</small>`;
   box.innerHTML=html;
   if($("tmark"))$("tmark").onclick=markThrow;
@@ -1149,6 +1227,8 @@ function throwTap(e){
     if(first&&!aceArm){aceArm=1;renderThrows();setTimeout(()=>{if(aceArm){aceArm=0;renderThrows()}},3500);return true}
     aceArm=0;holeOut();return true}
   const pt=t.closest("[data-putt]");if(pt){putt(pt.dataset.putt==="1",pt.dataset.c);return true}
+  const tg=t.closest("[data-tag]");if(tg){const [k,v]=tg.dataset.tag.split(":"),L=myThrows(sel,draft.players[thrower()].name),x=L[L.length-1];
+    if(x&&(k==="lie"||k==="shape")){if(x[k]===v)delete x[k];else x[k]=v;saveDraft();renderThrows()}return true}
   return false;
 }
 $("throwbox").addEventListener("click",throwTap);
@@ -1330,7 +1410,7 @@ const DATA_COLS={round_id:"The app's own id for a round. It links Rounds, Holes 
   putt_circle:"C1 is inside 33 ft, C2 is 33 to 66 ft, C2+ is farther.",putt_made:"TRUE if the putt went in.",side_ft:"How far left (negative) or right (positive) of the line to the basket the disc finished.",disc_type:"driver, fairway, midrange or putter.",disc_brand:"Maker of the disc.",disc_weight_g:"Weight in grams.",disc_speed:"Flight number: speed.",disc_glide:"Flight number: glide.",disc_turn:"Flight number: turn.",disc_fade:"Flight number: fade.",timestamp:"When it was marked (UTC).",
   circle:"C1 is inside 33 ft, C2 is 33 to 66 ft.",made:"TRUE if the putt went in.",time:"When it was thrown (UTC).",
   name:"Disc name.",type:"driver, fairway, midrange or putter.",brand:"Maker of the disc.",weight_g:"Weight in grams.",speed:"Flight number: speed.",glide:"Flight number: glide.",turn:"Flight number: turn.",fade:"Flight number: fade.",in_bag:"TRUE if it is in the bag now.",throws:"Measured throws with this disc (putts not counted).",avg_ft:"Average throw in feet.",longest_ft:"Longest throw in feet.",spread_ft:"How much the distance varies (standard deviation) in feet.",avg_side_ft:"Average finish left (negative) or right (positive) of the line, in feet.",putts:"Putts recorded with this disc.",putts_made:"How many of those went in.",
-  holes:"Number of holes on the course.",par_advanced:"Par on the advanced level, where it differs.",tee_lat:"Tee pad latitude.",tee_lon:"Tee pad longitude.",basket_lat:"Basket latitude.",basket_lon:"Basket longitude.",hole_notes:"Your notes for the hole."};
+  holes:"Number of holes on the course.",par_advanced:"Par on the advanced level, where it differs.",tee_lat:"Tee pad latitude.",tee_lon:"Tee pad longitude.",basket_lat:"Basket latitude.",basket_lon:"Basket longitude.",hole_notes:"Your notes for the hole.",landed_in:"Where the throw ended up: fairway, rough, ob or water (when you tagged it).",shot_shape:"hyzer, flat, anhyzer or roller (when you tagged it).",wind_mph:"Wind speed when the throw was marked, from Open-Meteo (live weather on).",wind:"How the wind met the throw: calm, head, tail, l2r (from the left) or r2l (from the right).",temp_f:"Temperature in °F when the throw was marked.",mark:"What is there: mando, sign, ob, water, tree, gap, drop, hazard or other.",mark_note:"The note saved with the mark.",from_tee_ft:"Feet from the tee to the mark.",to_basket_ft:"Feet from the mark to the basket.",side:"Left or right of the line from tee to basket (blank = on the line).",lat:"Latitude.",lon:"Longitude."};
 function dataTables(){
   const D=sheetData(),v=x=>x==null||(typeof x==="number"&&!Number.isFinite(x))?"":x,H=Math.max(9,...rounds.map(r=>parsOf(r).length));
   const Score=[["round_id","date","course","player","total","to_par",...Array.from({length:H},(_,i)=>"h"+(i+1)),"notes"]];
@@ -1342,7 +1422,10 @@ function dataTables(){
   for(const c of Object.values(COURSES))c.par.forEach((par,i)=>{const h=i+1,g=c.gps[h]||{},L=posList(c,h),t=g.tee||[],note=(c.notes||{})[h]||"";
     if(L)for(const q of L){const bk=q.basket||[];Courses.push([c.name,c.par.length,h,q.id,q.par,v(q.par2),q.ft||"",v(t[0]),v(t[1]),v(bk[0]),v(bk[1]),v(q.elev),note])}
     else{const bk=g.basket||[];Courses.push([c.name,c.par.length,h,"",par,v((c.par2||[])[i]),c.ft[i]||"",v(t[0]),v(t[1]),v(bk[0]),v(bk[1]),"",note])}});
-  return[["Rounds",D.Rounds],["Scorecards",Score],["Holes",D.Holes],["Throws",D.Throws],["Putting practice",D["Putting practice"]],["Discs",Discs],["Courses",Courses]].map(([name,rows])=>({name,rows}));
+  const Marks=[["course","hole","mark","mark_note","from_tee_ft","to_basket_ft","side","lat","lon"]];
+  for(const c of Object.values(COURSES))for(const [h,L] of Object.entries(c.marks||{})){const g=c.gps[h]||{},P=posList(c,+h),bk=g.basket||(P&&(P.find(q=>q.basket)||{}).basket)||null;
+    for(const m of L){const o=markInfo(m,{tee:g.tee,basket:bk});Marks.push([c.name,+h,m.k,m.txt||"",v(o.fromTee),v(o.toBasket),o.side||"",m.pt[0],m.pt[1]])}}
+  return[["Rounds",D.Rounds],["Scorecards",Score],["Holes",D.Holes],["Throws",D.Throws],["Putting practice",D["Putting practice"]],["Discs",Discs],["Courses",Courses],...(Marks.length>1?[["Course marks",Marks]]:[])].map(([name,rows])=>({name,rows}));
 }
 const colDoc=c=>/^h\d+$/.test(c)?`Strokes on hole ${c.slice(1)} (blank if not played).`:DATA_COLS[c]||"";
 // ---- file makers. A .zip (and an .xlsx, which is a zip of small XML files) written by hand, so the app needs no extra library ----
@@ -1566,7 +1649,7 @@ function drawDiscs(){
     <input data-dk="name" data-id="${d.id}" value="${esc(d.name)}" maxlength="24" aria-label="Disc name">
     <select data-dk="type" data-id="${d.id}" aria-label="Disc type"><option value="">type…</option>${DTYPES.map(t=>`<option${d.type===t?" selected":""}>${t}</option>`).join("")}</select>
     <label class="chk" style="font-size:13px"><input type="checkbox" data-dk="bag" data-id="${d.id}"${d.bag?" checked":""}> bag</label>
-    <div class="fl"><label class="br">Brand<input data-dk="brand" data-id="${d.id}" value="${esc(d.brand||"")}" maxlength="24"></label>${num("weight",d,"Weight g")}${num("speed",d,"Speed",.5)}${num("glide",d,"Glide",.5)}${num("turn",d,"Turn",.5)}${num("fade",d,"Fade",.5)}</div>
+    <div class="fl"><label class="br">Brand<input data-dk="brand" data-id="${d.id}" value="${esc(d.brand||"")}" maxlength="24"></label><label class="br">Plastic<input data-dk="plastic" data-id="${d.id}" value="${esc(d.plastic||"")}" maxlength="24" placeholder="Star, ESP…"></label>${num("weight",d,"Weight g")}${num("speed",d,"Speed",.5)}${num("glide",d,"Glide",.5)}${num("turn",d,"Turn",.5)}${num("fade",d,"Fade",.5)}</div>
     <div class="sw"><button type="button" data-dpic="${d.id}" style="width:auto;border-radius:13px;padding:0 8px;font-size:12px">📷 ${discPhotos[d.id]?"New photo":"Photo"}</button>${DCOLORS.map(c=>`<button type="button" data-dcol="${c}" data-id="${d.id}" style="background:${c}" aria-label="Color ${c}" aria-pressed="${discColor(d)===c}"></button>`).join("")}</div>
     <div class="st"><span class="dmini">${discSVG(d,{small:true})}</span>${r&&r.flights?`${r.flights} throws · avg ${Math.round(r.avg)}′ · max ${r.max}′${r.sd!=null?` · ±${Math.round(r.sd)}′`:""}${r.side!=null?` · ${driftWord(r.side)}`:""}`:"No throws yet."} <button type="button" class="del" data-ddel="${d.id}">Remove</button></div></div>`}).join(""):`<div class="empty">No discs yet. Add the ones in your bag below.</div>`;
 }
@@ -1803,7 +1886,7 @@ async function startScan(){
 // with your group's scores. Custom courses travel inside the link so their phone has the holes too.
 async function inviteLink(){
   const P=packCard();P.th=[];P.x=[];
-  if(!(draft.course in BUILTIN)){const c=COURSES[draft.course];P.course={name:c.name,par:c.par,ft:c.ft,gps:c.gps,pos:c.pos,lastPos:c.lastPos,teeElev:c.teeElev,...(c.par2?{par2:c.par2}:{})}}
+  if(!(draft.course in BUILTIN)){const c=COURSES[draft.course];P.course={name:c.name,par:c.par,ft:c.ft,gps:c.gps,pos:c.pos,lastPos:c.lastPos,teeElev:c.teeElev,...(c.par2?{par2:c.par2}:{}),...(Object.keys(shareMarks(c)).length?{marks:shareMarks(c)}:{})}}
   let data=b64u.enc(await zip(JSON.stringify(P)));
   if(data.length>1400&&P.course){P.course.gps={};for(const L of Object.values(P.course.pos||{}))for(const q of L)delete q.basket;data=b64u.enc(await zip(JSON.stringify(P)))}
   if(data.length>1400){P.pl=P.pl.map(([n])=>[n,[],[]]);data=b64u.enc(await zip(JSON.stringify(P)))}
@@ -1890,13 +1973,44 @@ function startAuto(){
   autoN=5;autoT=setInterval(()=>{autoN--;if(autoN<=0){clearInterval(autoT);autoT=0;autoN=0;if($("play").open&&!$("ace").open&&!finOpen)playNext(1)}else renderNext()},1000);renderNext();
 }
 // ---- Spoken summary when you arrive at a hole (off unless you turn it on) ----
-let spoke=null;
-function speakHole(){
-  if(!popt().voice||!("speechSynthesis" in window)||spoke===sel)return;spoke=sel;
-  const X=hp(sel),dz=elevAhead(sel,null),pl=X.ft?playsLike(X.ft,dz):null,T=teeOrder();
-  const t=`Hole ${sel+1}. Par ${X.par}.`+(X.ft?` ${X.ft} feet${pl!=null&&Math.abs(pl-X.ft)>=5?`, plays like ${pl}`:""}.`:"")+(T?` ${draft.players[T[0]].name} tees first.`:"");
-  try{speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance(t))}catch{}
-}
+// ---- Caddy talk: what the Caddy says as you walk up to a hole, and which way to the next tee ----
+let spoke=null,walkUp=null;
+function sayIt(t){try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.rate=1;speechSynthesis.speak(u)}catch{}}
+const spoken=t=>t.replace(/′/g," feet").replace(/(\d)\s*ft\b/g,"$1 feet");
+// The sentences for hole i: par and length, the climb, every mark on the hole (nearest the tee first), your note, your history, a disc
+function caddyLines(i){
+  const c=COURSES[draft.course],X=hp(i),dz=elevAhead(i,null),like=X.ft?playsLike(X.ft,dz):null,out=[];
+  out.push(`Hole ${i+1}, a par ${X.par}`+(X.ft?`, ${X.ft} feet${like!=null&&Math.abs(like-X.ft)>=5?`, playing like ${like}`:""}`:"")+".");
+  if(dz!=null&&Math.abs(dz)>=6)out.push(`It is ${Math.round(Math.abs(dz))} feet ${dz>0?"uphill":"downhill"} to the basket.`);
+  for(const {w} of sortedMarks(c,i,X))out.push(`${w.l}${w.txt?": "+w.txt.replace(/[.!?]+$/,""):""}${w.where?", "+w.where:""}.`);
+  const note=((c.notes||{})[i+1]||"").trim();if(note)out.push(/[.!?]$/.test(note)?note:note+".");
+  const pl=draft.players[thrower()],AT=throwsPlus(),HH=holeHistory(pl.name,i,AT);
+  if(HH.n)out.push(`${draft.players.length>1?pl.name+", your":"Your"} best here is ${HH.best}, average ${HH.avg.toFixed(1)}.`);
+  {const W=con("weather")&&wxFresh();if(W&&W.wind>=4)out.push(`Wind ${W.wind} miles an hour${X.tee&&X.basket?", "+WIND_WORD[windRel(W,bearing(X.tee,X.basket))]:""}.`)}
+  const SG=suggestDisc(pl.name,like??(X.ft||null),AT);if(SG)out.push(`Try the ${SG.name}.${aimTip(SG,true)}`);
+  const T=teeOrder();if(T&&draft.players.length>1)out.push(`${draft.players[T[0]].name} tees first.`);
+  return out.map(spoken)}
+// Called whenever the Play screen shows a hole. With live GPS and a known tee, it waits until you are walking up (within 200 ft of the tee).
+function speakHole(force){
+  if(!("speechSynthesis" in window))return;
+  if(!force){if(!popt().voice||spoke===sel)return;
+    const T=hp(sel).tee;if(me&&T&&feet(me,T)>250){walkUp=sel;return}
+    spoke=sel;walkUp=null}
+  sayIt(caddyLines(sel).join(" "))}
+function walkUpCheck(){const T=hp(sel).tee;if(walkUp===sel&&me&&T&&feet(me,T)<=200)speakHole()}
+// Which way, and how far, from a to b
+const COMPASS=["north","northeast","east","southeast","south","southwest","west","northwest"],ARROWS=["↑","↗","→","↘","↓","↙","←","↖"];
+function headTo(a,b){const v=toXY(b,a),deg=(Math.atan2(v[0],-v[1])*180/Math.PI+360)%360,k=Math.round(deg/45)%8;return{ft:feet(a,b),word:COMPASS[k],arrow:ARROWS[k]}}
+// The next tee in today's order, seen from where you are (or from this hole's basket when GPS is not live)
+function nextTee(){
+  const O=playOrder(),k=O.indexOf(sel);if(k<0||k>=O.length-1)return null;const n=O[k+1],T=hp(n).tee;if(!T)return null;
+  const live=me&&lastFix&&Date.now()-lastFix.t<30000,from=live?me:hp(sel).basket;if(!from)return null;
+  const h=headTo(from,T);return h.ft<20||h.ft>6000?null:{...h,n}}
+// Everyone has a score on this hole: point the way to the next tee, out loud when Caddy talk is on
+function holeFinished(){
+  if(!$("play").open)return;const N=nextTee();if(!N)return;
+  playSay(`${N.arrow} Head ${N.word} about ${N.ft}′ to the hole ${N.n+1} tee.`);
+  if(popt().voice&&"speechSynthesis" in window)sayIt(`Head ${N.word} about ${N.ft} feet to the hole ${N.n+1} tee.`)}
 const holeDone=i=>draft.players.every(p=>p.scores[i]>0);
 const missing=()=>{const out=[];for(const i of playOrder())draft.players.forEach((p,j)=>{if(!p.scores[i])out.push([j,i])});return out};
 function playDist(){ // the only part that changes on every GPS reading, so the buttons are never rebuilt under your thumb
@@ -1913,12 +2027,13 @@ function playDist(){ // the only part that changes on every GPS reading, so the 
   // GPS light: how good the phone's last fix was. Green: within 20 ft. Amber: within 50. Red: rougher, or no fix in the last 15 seconds.
   const G=$("pgps"),fresh=lastFix&&Date.now()-lastFix.t<15000;G.hidden=watchId===null;
   G.className="gpsdot "+(!fresh?"r":lastFix.acc<=20?"g":lastFix.acc<=50?"a":"r");G.textContent=fresh?`GPS ±${lastFix.acc}′`:"GPS…";
+  walkUpCheck();
 }
 function renderNext(){ // the Next button, including the countdown
   const O=playOrder(),k=O.indexOf(sel),PARS=curPars(),last=k===O.length-1,ready=holeDone(sel),nx=$("pnext");
   nx.className="pnext"+(last?" fin":ready?" ready":"");
   nx.innerHTML=last?`🏁 Finish round<small>${missing().length?missing().length+" scores still to fill in":"everything is scored"}</small>`
-    :autoN?`Next hole in ${autoN}…<small>tap anywhere to stay on hole ${sel+1}</small>`:`Next hole ▶<small>Hole ${O[k+1]+1} · par ${PARS[O[k+1]]}</small>`;
+    :autoN?`Next hole in ${autoN}…<small>tap anywhere to stay on hole ${sel+1}</small>`:`Next hole ▶<small>Hole ${O[k+1]+1} · par ${PARS[O[k+1]]}${(N=>N?` · ${N.arrow} ${N.ft}′ ${N.word}`:"")(ready?nextTee():null)}</small>`;
   $("pprev").disabled=k<=0;
   // standing on the course's last hole: one tap adds the next one (the 18-hole card that turned out to be 22)
   {const b=$("paddhole"),N=COURSES[draft.course].par.length;b.hidden=!(sel===N-1&&N<36);if(!b.hidden)b.textContent=`➕ More holes out here? Add hole ${N+1}`}
@@ -1930,7 +2045,10 @@ function renderPlay(){
   $("ppar").textContent=X.par;$("pparb").setAttribute("aria-label",`Par ${X.par}. Tap to change the par for hole ${sel+1}`);
   $("pmeta").innerHTML=(X.ft?`${X.ft}′${X.pos?"":" posted"}`:"")+(X.pos?`${X.ft?"<br>":""}<button type="button" class="pinb" data-pin="${sel}" aria-label="Basket position ${esc(X.pos.id)}. Tap to switch to the next position">🧺 ${esc(X.pos.id)} ⟳</button>`:"");
   const GL=ghostLine(sel);$("pghost").innerHTML=GL;$("pghost").hidden=!GL;
-  const note=(c.notes||{})[sel+1];$("pnote").textContent=note?"📝 "+note:"";$("pnote").hidden=!note;
+  // the Caddy card: marks on this hole (nearest the tee first) and your note. Tap 🔊 to hear the whole hole.
+  {const note=(c.notes||{})[sel+1],ML=sortedMarks(c,sel,X),WL=wxLine(X.tee&&X.basket?bearing(X.tee,X.basket):null);$("pnote").hidden=!note&&!ML.length&&!WL;
+   $("pnote").innerHTML=(WL?`<div class="pwx">${WL}</div>`:"")+ML.map(({w})=>`<div>${w.ic} <b>${esc(w.l)}</b>${w.txt?" · "+esc(w.txt):""}${w.where?` <small>${esc(w.where)}</small>`:""}</div>`).join("")+(note?`<div>📝 ${esc(note)}</div>`:"")+
+     ("speechSynthesis" in window?`<button type="button" class="phear" data-hear aria-label="Hear the Caddy describe hole ${sel+1}">🔊 Hear it</button>`:"")}
   const O2=popt();$("play").classList.toggle("left",!!O2.left);$("play").classList.toggle("lg",!!O2.lg);
   // the hole map (the same drawing as on the card, moved here while the play screen is open)
   const showMap=O2.map&&!!(X.tee||X.basket);$("pstage").classList.toggle("map",showMap);if(!showMap)$("pstage").classList.remove("big");
@@ -1954,7 +2072,7 @@ function renderPlay(){
   let h=`<div class="phead"><span><b style="color:${PCOL[j]}">${esc(pl.name)}</b><span>${holed?"finished":noTee?"on the tee":"throw "+(L.length+1)}</span></span>`;
   h+=`<div class="bag"><span>Disc:</span><button type="button" data-disc="" aria-pressed="${!curDisc()}">Any</button>${B.map(x=>`<button type="button" data-disc="${esc(x)}" aria-pressed="${curDisc()===x}"><span class="dmini">${discSVG(discBy(x)||{name:x,id:x},{small:true})}</span>${esc(x)}</button>`).join("")}<button type="button" data-mydiscs>${B.length?"🎒 My discs":"+ Add your discs"}</button></div></div>`;
   const SG=holed||noTee?null:suggestDisc(pl.name,playsLike(dd,elevAhead(sel,lie))??dd,AT);
-  if(SG&&SG.name!==curDisc())h+=`<button type="button" class="sug" data-disc="${esc(SG.name)}">💡 Try the <b>${esc(SG.name)}</b>: you average ${Math.round(SG.avg)}′ with it</button>`;
+  if(SG&&SG.name!==curDisc())h+=`<button type="button" class="sug" data-disc="${esc(SG.name)}">💡 Try the <b>${esc(SG.name)}</b>: you average ${Math.round(SG.avg)}′ with it${aimTip(SG)}</button>`;
   if(holed)h+=`<div class="go"><span class="holed">✅ In the basket: <b class="num">${pl.scores[sel]}</b> (${relWord(pl.scores[sel]-X.par)})</span><button type="button" class="undo" data-undo style="flex:0 0 auto">Undo</button></div>`;
   else{
     h+=`<div class="go">`+(noTee?`<button type="button" class="mark tee" id="pmark" data-tee>⛳ Mark the tee here<small>Stand on the tee pad and tap. Then throw.</small></button>`
@@ -1963,13 +2081,14 @@ function renderPlay(){
       (noTee?"":`<button type="button" class="undo" data-pen="1">+1 penalty${pen?` (${pen})`:""}</button>`)+(pen?`<button type="button" class="undo" data-pen="-1">−1 penalty</button>`:"")+`</div>`;
     if(noTee)h+=`<button type="button" class="skip" data-skiptee>Already down the fairway? Skip the tee for this hole</button>`;
   }
-  h+=throwList(L);
+  h+=throwList(L)+tagRows(L);
   if(!L.length&&!noTee&&!holed)h+=`<div class="hint">The score fills itself in when the disc goes in. Not tracking throws? Just tap <b>+</b> next to a name.</div>`;
   $("pthrow").innerHTML=h;
   if($("pmark"))$("pmark").onclick=ev=>markThrow(ev,{noTee:!!(draft.skipTee||{})[sel]});
   // --- tee and basket spots ---
   $("pspots").innerHTML=`<button type="button" data-spot="tee" class="${X.tee?"set":""}">${X.tee?`<span>⛳ Tee <b>✓</b></span><small>Marked. Tap twice to move</small>`:`<span>⛳ Mark tee here</span><small>Stand on the tee pad</small>`}</button>`+
-    `<button type="button" data-spot="basket" class="${X.basket?"set":""}">${X.basket?`<span>🧺 Basket${X.pos?" "+esc(X.pos.id):""} <b>✓</b></span><small>Marked. Tap twice to move</small>`:`<span>🧺 Mark basket here</span><small>Stand at the basket${X.pos?" (position "+esc(X.pos.id)+")":""}</small>`}</button>`;
+    `<button type="button" data-spot="basket" class="${X.basket?"set":""}">${X.basket?`<span>🧺 Basket${X.pos?" "+esc(X.pos.id):""} <b>✓</b></span><small>Marked. Tap twice to move</small>`:`<span>🧺 Mark basket here</span><small>Stand at the basket${X.pos?" (position "+esc(X.pos.id)+")":""}</small>`}</button>`+
+    `<button type="button" class="mkb" id="pmarks"><span>📌 Mark a sign or feature</span><small>${(n=>n?plural(n,"spot")+" saved on this hole":"Mando, sign, OB, water… saved with its distance")(holeMarks(c,sel).length)}</small></button>`;
   // --- hole dots and Next ---
   $("pstrip").innerHTML=O.map(i=>{const got=draft.players.filter(p=>p.scores[i]>0).length,rd=pl.scores[i]?pl.scores[i]-PARS[i]:null; // a full hole takes the colour of the thrower's score
     return `<button type="button" data-go="${i}" class="${i===sel?"cur":got===n?(rd<0?"u":rd===1?"o":rd>=2?"d":"full"):got?"part":""}" aria-label="Hole ${i+1}${got===n?", scored":got?", part scored":""}"${i===sel?' aria-current="true"':""}>${i+1}</button>`}).join("");
@@ -1997,6 +2116,7 @@ function renderFinish(){
       return `<div class="ft" style="--pc:${PCOL[j]}"><b>${esc(p.name)}</b><span class="num ${cls(rel)}">${done.length?fmt(rel):"–"}</span><small>${tot} strokes · ${done.length} of ${O.length} holes</small></div>`}).join("")+
     (M.length?(()=>{const by=new Map();for(const [j,i] of M)by.set(i,[...(by.get(i)||[]),draft.players[j].name]);
       return `<div><b>Still need a score.</b> Tap a hole to go fill it in:</div><div class="miss">${[...by].map(([i,who])=>`<button type="button" data-go="${i}"><b>Hole ${i+1}</b> · ${who.length===draft.players.length&&who.length>1?"everyone":esc(who.join(", "))}</button>`).join("")}</div>`})():"")+
+    (con("feel")?`<div class="feel" role="group" aria-label="How did you feel today?"><span>How did you feel today?</span><div>${FEEL.map((l,k)=>`<button type="button" data-feel="${k+1}" aria-pressed="${draft.feel===k+1}" aria-label="${l.slice(l.indexOf(" ")+1)}"><b>${l.split(" ")[0]}</b><small>${l.slice(l.indexOf(" ")+1)}</small></button>`).join("")}</div></div>`:"")+
     `<div class="act"><button type="button" class="save" id="pfsave" ${M.length?"disabled":""}>💾 Save round and see the recap</button><button type="button" id="pfback">Keep playing</button>${COURSES[draft.course].par.length<36?`<button type="button" class="more" id="pfadd">➕ This course has more holes: add hole ${COURSES[draft.course].par.length+1}</button>`:""}</div></div>`;
 }
 function closeFinish(){finOpen=false;$("pfin").hidden=true}
@@ -2008,10 +2128,11 @@ async function openPlay(){
   if(watchId===null&&navigator.geolocation&&isSecureContext)$("mgps").click(); // live distance on
   try{if("wakeLock" in navigator)wakeLock=await navigator.wakeLock.request("screen")}catch{} // keep the screen on while you play
   playSay(isSecureContext?"":"GPS needs the installed app or an https:// address. You can still keep score with − and +.",!isSecureContext);
+  listenSync();
 }
 $("playb").onclick=openPlay;
 $("pexit").onclick=()=>$("play").close();
-$("play").addEventListener("close",()=>{ls.set("cg-play","");stopAuto();$("minfo").before($("map"));vb=null;try{speechSynthesis.cancel()}catch{}if(wakeLock){wakeLock.release().catch(()=>{});wakeLock=null}renderCard()});
+$("play").addEventListener("close",()=>{setTimeout(listenSync,0);ls.set("cg-play","");stopAuto();$("minfo").before($("map"));vb=null;try{speechSynthesis.cancel()}catch{}if(wakeLock){wakeLock.release().catch(()=>{});wakeLock=null}renderCard()});
 // Esc or the phone's back button: close the summary first, then the play screen
 $("play").addEventListener("cancel",e=>{if(!$("pmores").hidden){e.preventDefault();$("pmores").hidden=true}else if(finOpen){e.preventDefault();closeFinish()}});
 $("pprev").onclick=()=>playNext(-1);$("pnext").onclick=()=>playNext(1);
@@ -2023,15 +2144,17 @@ function renderMore(){
   $("pmores").innerHTML=`<div class="sheet" role="dialog" aria-label="More"><h2>More</h2><div class="popt">
     <button type="button" id="pmsync"><span>👥 Group sync<small>Swap scores with friends' phones, or invite someone</small></span><i>Open</i></button>
     <button type="button" id="pmguide"><span>🗺 Course guide<small>This hole's page in the yardage book, and the whole course from above</small></span><i>Open</i></button>
+    <button type="button" id="pmcust"><span>🎛 Customize your Caddy<small>Voice commands, live weather, landing and shot tags, and which stats to show</small></span><i>Open</i></button>
     ${row("map","🗺 Hole map","Show the map with your position and throws")}
     ${row("auto","⏭ Auto next hole","Move on 5 seconds after everyone has a score")}
-    ${row("voice","🔊 Say the hole","Speaks the hole, par and distance when you arrive")}
+    ${row("voice","🔊 Caddy talk","Describes the hole as you walk up (par, distance, signs, your notes) and says which way to the next tee")}
     <button type="button" data-snd aria-pressed="${ls.get("cg-sound",true)!==false}"><span>⛓ Chain sounds<small>A rattle for par or better, the full crash for an ace</small></span><i>${ls.get("cg-sound",true)!==false?"On":"Off"}</i></button>
     ${row("left","🫲 Left-handed","Score buttons and Next on the left")}
     ${row("lg","🔎 Larger text","Easier to read in bright sun")}
   </div><div class="act"><button type="button" id="pmclose">Done</button></div></div>`;
 }
 $("pmore").onclick=()=>{$("pmores").hidden=false;renderMore()};
+$("play").addEventListener("input",e=>{if(e.target.id==="mktxt")mkTxt=e.target.value;else if(e.target.id==="mkme")mkMe=e.target.checked});
 // One listener for every tap on the play screen (event delegation): the buttons are redrawn often, the listener stays.
 $("play").addEventListener("click",e=>{
   const t=e.target;
@@ -2044,8 +2167,16 @@ $("play").addEventListener("click",e=>{
   if(t.closest("[data-snd]")){const on=ls.get("cg-sound",true)===false;ls.set("cg-sound",on);renderMore();if(on)chains(9,.4,.3);return}
   if(t.closest("#pmsync")){$("pmores").hidden=true;$("syncb").click();return}
   if(t.closest("#pmguide")){$("pmores").hidden=true;openGuide(sel,true);return}
+  if(t.closest("#pmarks")){openMarks();return}
+  const mk=t.closest("[data-mk]");if(mk){mkKind=mk.dataset.mk;renderMarks();return}
+  if(t.closest("[data-mksave]")){saveMark();return}
+  const md=t.closest("[data-mkdel]");if(md){deleteMark(md.dataset.mkdel);return}
+  if(t.closest("[data-hear]")){speakHole(true);return}
   if(t.closest("#pmclose")||t===$("pmores")){$("pmores").hidden=true;return}
   if(t.closest("#pfback")){closeFinish();return}
+  const fe=t.closest("[data-feel]");if(fe){const v=+fe.dataset.feel;draft.feel=draft.feel===v?0:v;saveDraft();renderFinish();return}
+  if(t.closest("#pear")){$("pmores").hidden=false;$("pmores").innerHTML=`<div class="sheet" role="dialog" aria-label="Voice commands"><h2>🎙 What can I say?</h2><p class="note">${SR?`Say <b>"Caddy"</b> first, then what you want, in your own words. The Caddy answers out loud so you know it heard you.`:"This browser has no speech recognition. Voice commands work in Chrome on Android, and in Safari on recent iPhones."}</p><ul class="vhelp">${VOICE_HELP.map(([a,b])=>`<li><b>${a}</b><small>${b}</small></li>`).join("")}</ul><div class="act"><button type="button" id="pmclose">Done</button></div></div>`;return}
+  if(t.closest("#pmcust")){$("pmores").hidden=true;openCust();return}
   if(t.closest("#pfadd")){openAddHoles();return}
   if(t.closest("#pfsave")){$("save").click();return}
   if(t===$("pfin")){closeFinish();return}
@@ -2155,11 +2286,13 @@ const fieldAll=()=>ls.get("cg-field",[]);
 const fieldCount=()=>sum(fieldAll().map(S=>(S.throws||[]).length));
 const FD_STYLE={bh:"Backhand",fh:"Forehand"};
 const fdStyle=()=>ls.get("cg-fieldstyle","bh")==="fh"?"fh":"bh";
+const fdShape=()=>{const v=ls.get("cg-fieldshape","");return SHAPES[v]?v:""};
 let fdId=null,fdWho="",fdSet=1,fdWatch=null,fdTick=0,fdBusy="",fdMsg="",fdShelf=false,fdGeoErr="",fdNew="",fdPB="",fdDrawn=null;
 const fieldCur=()=>fieldAll().find(S=>S.id===fdId)||null;
 // A backup file's field sessions, tidied: only complete records, with the fields this app writes
-const fieldClean=F=>(Array.isArray(F)?F:[]).filter(S=>S&&S.id&&S.p&&Array.isArray(S.tee)&&S.tee.length>=2&&Array.isArray(S.throws)).map(S=>({id:String(S.id),t:+S.t||0,p:String(S.p).slice(0,40),tee:S.tee.slice(0,3).map(Number),acc:+S.acc||0,aim:Array.isArray(S.aim)?S.aim.slice(0,2).map(Number):null,
-  throws:S.throws.filter(t=>t&&t.id&&Array.isArray(t.to)&&t.to.length>=2&&Number.isFinite(+t.ft)).map(t=>({id:String(t.id),disc:String(t.disc||"").slice(0,24),to:t.to.slice(0,3).map(Number),ft:+t.ft,acc:+t.acc||0,t:+t.t||0,set:+t.set||1,style:t.style==="fh"?"fh":"bh"}))}));
+const fieldClean=F=>(Array.isArray(F)?F:[]).filter(S=>S&&S.id&&S.p&&Array.isArray(S.tee)&&S.tee.length>=2&&Array.isArray(S.throws)).map(S=>({id:String(S.id),t:+S.t||0,p:String(S.p).slice(0,40),tee:S.tee.slice(0,3).map(Number),acc:+S.acc||0,aim:Array.isArray(S.aim)?S.aim.slice(0,2).map(Number):null,...(+S.done?{done:+S.done}:{}),
+  throws:S.throws.filter(t=>t&&t.id&&Array.isArray(t.to)&&t.to.length>=2&&Number.isFinite(+t.ft)).map(t=>({id:String(t.id),disc:String(t.disc||"").slice(0,24),to:t.to.slice(0,3).map(Number),ft:+t.ft,acc:+t.acc||0,t:+t.t||0,set:+t.set||1,style:t.style==="fh"?"fh":"bh",...(SHAPES[t.shape]?{shape:t.shape}:{}),
+    ...(t.wind&&Number.isFinite(+t.wind.s)?{wind:{s:+t.wind.s,d:+t.wind.d||0,r:String(t.wind.r||"calm").slice(0,5),...(Number.isFinite(+t.wind.f)?{f:+t.wind.f}:{})}}:{})}))}));
 function fieldSave(S){const L=fieldAll(),k=L.findIndex(x=>x.id===S.id);if(k<0)L.push(S);else L[k]=S;ls.set("cg-field",L)}
 const fieldLast=S=>Math.max(S.t,...(S.throws||[]).map(t=>t.t||0)); // when this session was last touched
 // The line that left and right are measured from: tee to the spot you aimed at,
@@ -2173,7 +2306,7 @@ const fieldSideOf=(ln,b)=>(ln.a[0]*b[1]-ln.a[1]*b[0])/ln.L; // + = right of the 
 // Field throws in the same shape as round throws, so the disc stats, the Caddy and the data tables can count them
 function fieldRows(){const out=[];
   for(const S of fieldAll()){const ln=fieldLine(S),d=new Date(S.t),date=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
-    for(const t of S.throws||[])out.push({id:t.id,p:S.p,h:(t.set||1)-1,n:1,t:t.t,kind:"field",practice:true,style:t.style||"bh",...(t.disc?{disc:t.disc}:{}),from:S.tee,to:t.to,ft:t.ft,acc:t.acc,
+    for(const t of S.throws||[])out.push({id:t.id,p:S.p,h:(t.set||1)-1,n:1,t:t.t,kind:"field",practice:true,style:t.style||"bh",...(t.shape?{shape:t.shape}:{}),...(t.wind?{wind:t.wind}:{}),...(t.disc?{disc:t.disc}:{}),from:S.tee,to:t.to,ft:t.ft,acc:t.acc,
       ...(ln&&ln.sided?{side:Math.round(fieldSideOf(ln,toXY(t.to,S.tee)))}:{}),...(S.tee[2]!=null&&t.to[2]!=null?{dz:Math.round((t.to[2]-S.tee[2])*10)/10}:{}),
       round:S.id,date,course:"~field",courseName:"Field practice",layout:"",level:"",pos:"",par:null,holeElev:null,score:null})}
   return out}
@@ -2207,42 +2340,163 @@ const fieldCol=r=>discColor(r.disc||{name:r.name||"disc",id:r.name||"disc"});
 function fieldSVG(S,me){
   const ln=fieldLine(S);if(!ln)return "";
   const W=360,B=fieldBoard(S),pt=ll=>{const b=toXY(ll,S.tee);return[fieldSideOf(ln,b),fieldAlong(ln,b)]};
-  const P=S.throws.map(t=>({t,xy:pt(t.to)})),far=Math.max(100,...P.map(p=>p.xy[1]));
-  const step=far>450?100:50,top=Math.ceil(far*1.08/step)*step,wide=Math.max(top*.32,...P.map(p=>Math.abs(p.xy[0])*1.25));
+  const P=S.throws.map(t=>({t,xy:pt(t.to)})),far=Math.max(100,...P.map(p=>p.xy[1]),ln.aimed?ln.L+C2:0);
+  const step=far>450?100:50,top=Math.ceil(far*1.08/step)*step,wide=Math.max(top*.32,ln.aimed?C2*1.3:0,...P.map(p=>Math.abs(p.xy[0])*1.25));
   const pad={t:16,b:30};let k=(W-16)/(2*wide),H=pad.t+pad.b+top*k;if(H>470){H=470;k=(H-pad.t-pad.b)/top}
   const X=v=>W/2+v*k,Y=v=>H-pad.b-v*k,f1=v=>v.toFixed(1);
   let g=`<defs><clipPath id="fdclip"><rect x="4" y="4" width="${W-8}" height="${H-pad.b}" rx="10"/></clipPath></defs><rect x="4" y="4" width="${W-8}" height="${H-pad.b}" rx="10" fill="#72AE5A" fill-opacity=".14"/><g clip-path="url(#fdclip)">`;
   for(let d=step;d<=top;d+=step)g+=`<circle cx="${X(0)}" cy="${Y(0)}" r="${f1(d*k)}" fill="none" stroke="currentColor" opacity="${d%100?".12":".22"}"/>`;
-  g+=`<line x1="${X(0)}" x2="${X(0)}" y1="${Y(0)}" y2="4" stroke="currentColor" opacity=".4" stroke-dasharray="3 5"/></g>`;
+  // the target you marked, with the putting circles around it: C1 = 33 ft, C2 = 66 ft
+  const TG=ln.aimed?`<g class="fdtgt"><circle cx="${X(0)}" cy="${f1(Y(ln.L))}" r="${f1(C2*k)}" fill="#fa6e00" fill-opacity=".07" stroke="#fa6e00" stroke-opacity=".65" stroke-dasharray="4 4"/><circle cx="${X(0)}" cy="${f1(Y(ln.L))}" r="${f1(C1*k)}" fill="#fa6e00" fill-opacity=".13" stroke="#fa6e00" stroke-opacity=".9"/>`+
+    `<path d="M${X(0)} ${f1(Y(ln.L))}v-16l11 4-11 4" fill="#fa6e00" stroke="#0B416B" stroke-width="1.2" stroke-linejoin="round"/>`+
+    `<text x="${f1(X(0)+C1*k*.72+2)}" y="${f1(Y(ln.L)+C1*k*.72+9)}" font-size="9" font-weight="700" fill="currentColor" opacity=".8">C1</text><text x="${f1(X(0)+C2*k*.72+2)}" y="${f1(Y(ln.L)+C2*k*.72+9)}" font-size="9" font-weight="700" fill="currentColor" opacity=".8">C2</text></g>`:"";
+  g+=`<line x1="${X(0)}" x2="${X(0)}" y1="${Y(0)}" y2="4" stroke="currentColor" opacity=".4" stroke-dasharray="3 5"/>${TG}</g>`;
   for(let d=step;d<=top;d+=step)if(!(d%100)||step===50&&top<=300)g+=`<text x="${f1(X(-d*.342))}" y="${f1(Y(d*.94)+3)}" text-anchor="middle" font-size="10" fill="currentColor" opacity=".7" paint-order="stroke" stroke="var(--card)" stroke-width="3">${d}′</text>`;
   g+=`<text x="${X(0)}" y="${H-10}" text-anchor="middle" font-size="11" font-weight="700" fill="currentColor">▲ tee</text><text x="10" y="${H-10}" font-size="10" fill="currentColor" opacity=".6">◀ left</text><text x="${W-10}" y="${H-10}" text-anchor="end" font-size="10" fill="currentColor" opacity=".6">right ▶</text>`+
-    `<text x="${X(0)+5}" y="16" font-size="10" fill="currentColor" opacity=".65">${ln.aimed?"aim":"middle of your throws"}</text>`;
+    `<text x="${X(0)+5}" y="16" font-size="10" fill="currentColor" opacity=".65">${ln.aimed?"target":"middle of your throws"}</text>`;
   const rank=new Map(B.map((r,i)=>[r.best.id,i+1])),colOf=Object.fromEntries(B.map(r=>[r.name,fieldCol(r)]));
-  for(const p of P)if(!rank.has(p.t.id)){const c=colOf[p.t.disc||""];g+=`<circle cx="${f1(X(p.xy[0]))}" cy="${f1(Y(p.xy[1]))}" r="4.5" fill="${c}" stroke="#0B416B" stroke-opacity=".5" opacity=".7"><title>${esc(p.t.disc||"Other disc")}: ${p.t.ft}′</title></circle>`}
+  if(con("ovals")&&ln.sided)for(const r of B){const o=ovalOf(r.L.map(t=>pt(t.to)));if(o)g+=`<ellipse class="fdoval" cx="${f1(X(o.cx))}" cy="${f1(Y(o.cy))}" rx="${f1(o.rx*k)}" ry="${f1(o.ry*k)}" transform="rotate(${f1(-o.deg)} ${f1(X(o.cx))} ${f1(Y(o.cy))})" fill="${colOf[r.name]}" fill-opacity=".14" stroke="${colOf[r.name]}" stroke-width="1.5"><title>${esc(r.name||"Other disc")}: about two throws in three land inside this oval</title></ellipse>`}
+  for(const p of P)if(!rank.has(p.t.id)){const c=colOf[p.t.disc||""];g+=`<circle cx="${f1(X(p.xy[0]))}" cy="${f1(Y(p.xy[1]))}" r="4.5" class="fdpt" data-fdt="${p.t.id}" fill="${c}" stroke="#0B416B" stroke-opacity=".5" opacity=".7"><title>${esc(p.t.disc||"Other disc")}: ${p.t.ft}′</title></circle>`}
   for(const p of P.filter(p=>rank.has(p.t.id)).sort((a,b)=>rank.get(b.t.id)-rank.get(a.t.id))){const c=colOf[p.t.disc||""],n=rank.get(p.t.id);
-    g+=`<g class="${p.t.id===fdNew?"fdland":""}"><circle cx="${f1(X(p.xy[0]))}" cy="${f1(Y(p.xy[1]))}" r="10" fill="${c}" stroke="${n===1?"#F2A93B":"#fff"}" stroke-width="${n===1?3:2}"><title>${esc(p.t.disc||"Other disc")}: ${p.t.ft}′</title></circle>`+
+    g+=`<g class="fdpt ${p.t.id===fdNew?"fdland":""}" data-fdt="${p.t.id}"><circle cx="${f1(X(p.xy[0]))}" cy="${f1(Y(p.xy[1]))}" r="10" fill="${c}" stroke="${n===1?"#F2A93B":"#fff"}" stroke-width="${n===1?3:2}"><title>${esc(p.t.disc||"Other disc")}: ${p.t.ft}′</title></circle>`+
       `<text x="${f1(X(p.xy[0]))}" y="${f1(Y(p.xy[1])+3.8)}" text-anchor="middle" font-size="11" font-weight="800" font-family="Montserrat,sans-serif" fill="${isLight(c)?"#0B416B":"#fff"}">${n}</text></g>`}
   if(me){const y=pt(me);if(y[1]>-40&&y[1]<top*1.05&&Math.abs(y[0])<wide*1.4)g+=`<circle cx="${f1(X(y[0]))}" cy="${f1(Y(y[1]))}" r="11" fill="#3FA7DD" opacity=".3"/><circle cx="${f1(X(y[0]))}" cy="${f1(Y(y[1]))}" r="5.5" fill="#1F78B4" stroke="#fff" stroke-width="2"><title>You are here</title></circle>`}
   return `<svg viewBox="0 0 ${W} ${f1(H)}" role="img" aria-label="Range chart: where each disc landed, seen from above with the tee at the bottom" font-family="system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif">${g}</svg>`}
 const fieldWhen=t=>new Date(t).toLocaleDateString(undefined,{weekday:"short",month:"short",day:"numeric"});
 function fieldPastHTML(){
   const L=fieldAll().filter(S=>S.p===fdWho&&S.id!==fdId&&S.throws.length).sort((a,b)=>b.t-a.t);if(!L.length)return "";
-  return `<h3>Earlier sessions</h3><ul class="rounds fdpast">`+L.slice(0,12).map(S=>{const b=S.throws.reduce((m,t)=>t.ft>m.ft?t:m),w=fieldWhen(S.t);
-    return `<li><span><b>${w}</b><small>${plural(S.throws.length,"throw")} · longest ${b.ft}′${b.disc?" with "+esc(b.disc):""}</small></span><span class="row"><button type="button" data-fdopen="${S.id}">Open</button><button type="button" data-fddel="${S.id}" aria-label="Delete the session from ${w}">🗑</button></span></li>`}).join("")+`</ul>`}
+  return `<div class="fdpasth"><h3>Earlier sessions</h3><span class="row"><button type="button" data-fd="dash">🎯 Dashboard</button><button type="button" data-fd="trend">📈 Compare</button></span></div><ul class="rounds fdpast">`+L.slice(0,12).map(S=>{const b=S.throws.reduce((m,t)=>t.ft>m.ft?t:m),w=fieldWhen(S.t);
+    return `<li><span><b>${w}</b><small>${plural(S.throws.length,"throw")} · longest ${b.ft}′${b.disc?" with "+esc(b.disc):""}</small></span><span class="row"><button type="button" data-fdopen="${S.id}">Wrap-up</button><button type="button" data-fddel="${S.id}" aria-label="Delete the session from ${w}">🗑</button></span></li>`}).join("")+`</ul>`}
 const fieldMe=()=>lastFix&&Date.now()-lastFix.t<15000?lastFix.pt:null;
 function fieldLive(){ // the readout that counts feet as you walk out, and the "you" dot on the chart
   if(!$("fieldd").open)return;const S=fieldCur(),el=$("fdlive");if(!S||!el)return;const me=fieldMe();
   el.innerHTML=me?`📏 You are <b class="num">${feet(S.tee,me)}′</b> from the tee`:fdWatch!==null||watchId!==null?`<span style="color:var(--mute)">Finding your location…</span>`:`<span style="color:var(--mute)">Tap a disc where it lies to measure it.</span>`;
   if(me&&S.throws.length&&$("fdchart")&&(!fdDrawn||feet(fdDrawn,me)>8)){fdDrawn=me;$("fdchart").innerHTML=fieldSVG(S,me)}}
+// ---- Field practice: first-time help, the session wrap-up, and comparing sessions ----
+// fdView picks what the dialog shows: "" = throwing, "help" = how it works, "wrap" = one session's wrap-up, "trend" = every session compared
+let fdView="",fdBack="",fdTrend={m:"avg",disc:"*"};
+const FD_ONLINE=30; // a throw that finishes within 30 ft of the line counts as "on line" (about half a fairway's width)
+// Everything worth knowing about one session, worked out from its saved throws. disc "*" = every disc.
+function fieldStats(S,disc="*"){
+  const ln=fieldLine(S),T=(S.throws||[]).filter(t=>disc==="*"||t.disc===disc);if(!T.length)return null;
+  const d=T.map(t=>t.ft),n=d.length,avg=sum(d)/n,sd=n>1?Math.sqrt(sum(d.map(x=>(x-avg)**2))/(n-1)):null;
+  const sides=ln&&ln.sided&&n>1?T.map(t=>fieldSideOf(ln,toXY(t.to,S.tee))):null;
+  const tg=S.aim?T.map(t=>feet(S.aim,t.to)):null,pc=f=>Math.round(tg.filter(f).length/n*100); // feet from the target, for the putting circles
+  const by=(L,f)=>[...new Set(L.map(f))].map(k=>{const q=L.filter(t=>f(t)===k).map(t=>t.ft);return{k,n:q.length,avg:sum(q)/q.length,max:Math.max(...q)}});
+  return{n,avg,max:Math.max(...d),best:T.reduce((m,t)=>t.ft>m.ft?t:m),sd,aimed:!!(ln&&ln.aimed),
+    off:sides?sum(sides.map(Math.abs))/n:null,online:sides?Math.round(sides.filter(v=>Math.abs(v)<=FD_ONLINE).length/n*100):null,drift:sides?sum(sides)/n:null,
+    c1:tg?pc(v=>v<=C1):null,c2:tg?pc(v=>v<=C2):null,toTgt:tg?sum(tg)/n:null,near:tg?T[tg.indexOf(Math.min(...tg))]:null,nearFt:tg?Math.min(...tg):null,
+    sets:by(T,t=>t.set||1).sort((a,b)=>a.k-b.k),styles:by(T,t=>t.style||"bh")}}
+// What can be compared from session to session. hi: 1 when a bigger number is better.
+const FD_MET={avg:{l:"Average",u:"′",hi:1,f:s=>s.avg},max:{l:"Longest",u:"′",hi:1,f:s=>s.max},online:{l:"On line",u:"%",hi:1,f:s=>s.online},sd:{l:"Consistency",u:"′",hi:0,f:s=>s.sd,pre:"±"},off:{l:"Off line",u:"′",hi:0,f:s=>s.off},c2:{l:"Inside C2",u:"%",hi:1,f:s=>s.c2},tgt:{l:"To target",u:"′",hi:0,f:s=>s.toTgt}};
+const fdSessions=who=>fieldAll().filter(S=>S.p===who&&S.throws.length).sort((a,b)=>a.t-b.t);
+const fieldPrev=S=>{const L=fdSessions(S.p).filter(x=>x.t<S.t);return L[L.length-1]||null};
+function fdDelta(k,s,p){ // "▲ 12′ vs last time", green when it is better
+  if(!p)return "";const M=FD_MET[k],a=M.f(s),b=M.f(p);if(a==null||b==null)return "";const dv=Math.round(a-b);
+  if(!dv)return `<i class="fdd">same as last time</i>`;const good=(dv>0)===!!M.hi;
+  return `<i class="fdd ${good?"good":"bad"}">${dv>0?"▲":"▼"} ${Math.abs(dv)}${M.u} ${good?"better":"worse"} than last time</i>`}
+// The list of discs under the range chart: rank, name, bar for the average, tick for the longest
+function fieldBoardHTML(S){const B=fieldBoard(S),ln=fieldLine(S),mx=Math.max(1,B[0].max);
+  return `<div id="fdboard">${B.map((r,i)=>{const c=fieldCol(r);return `<div class="dstat"><div class="dn"><i class="fdrank" style="background:${c};color:${isLight(c)?"#0B416B":"#fff"}">${i+1}</i><b>${r.disc?`<a href="#" data-opencard="${r.disc.id}">${esc(r.name)}</a>`:esc(r.name||"Other disc")}</b>${r.disc&&r.disc.type?` <small>${esc(r.disc.type)}</small>`:""}</div>
+    <span class="track"><i style="width:${r.avg/mx*100}%"></i><i class="mx" style="left:calc(${r.max/mx*100}% - 3px)"></i></span>
+    <small>${r.n>1?`${r.n} throws · avg <b>${Math.round(r.avg)}′</b> · longest ${r.max}′`:`<b>${r.max}′</b>`}${r.side!=null&&ln&&ln.sided?` · ${driftWord(r.side)}`:""}</small></div>`}).join("")}</div>`}
+// The picture on the help card: a tee, a target flag, and three discs flying out to where they land
+function fieldHelpSVG(){
+  const move=!matchMedia("(prefers-reduced-motion: reduce)").matches,F=[["M150 146Q104 104 112 60","#F2A93B",0],["M150 146Q150 90 178 46","#3FA7DD",.5],["M150 146Q214 120 204 88","#E4572E",1]];
+  let g=`<rect x="2" y="2" width="296" height="166" rx="14" fill="#72AE5A" fill-opacity=".16"/><line x1="150" y1="146" x2="150" y2="30" stroke="currentColor" stroke-dasharray="3 5" opacity=".45"/>`;
+  for(const [d,c,b] of F){const xy=d.match(/(\d+) (\d+)$/);
+    g+=`<path d="${d}" fill="none" stroke="${c}" stroke-width="2" stroke-dasharray="2 4" opacity=".8"/><circle cx="${xy[1]}" cy="${xy[2]}" r="6" fill="${c}" stroke="#fff" stroke-width="2"/>`;
+    if(move)g+=`<circle r="5" fill="${c}" stroke="#0B416B" stroke-width="1"><animateMotion dur="2.4s" begin="-${2.4-b}s" repeatCount="indefinite" keyPoints="0;1;1" keyTimes="0;.7;1" calcMode="linear" path="${d}"/></circle>`}
+  g+=`<path d="M150 34V10l16 6-16 6" fill="#fa6e00" stroke="#0B416B" stroke-width="1.5" stroke-linejoin="round"/><text x="170" y="34" font-size="11" font-weight="700" fill="currentColor">target</text>`+
+    `<rect x="136" y="142" width="28" height="12" rx="3" fill="#d5d9dd" stroke="#0B416B" stroke-width="1.5"/><text x="172" y="153" font-size="11" font-weight="700" fill="currentColor">tee</text>`;
+  const num=(x,y,n)=>`<g transform="translate(${x},${y})"><circle r="9" fill="#0B416B"/><text y="4" text-anchor="middle" font-size="11" font-weight="800" fill="#fff">${n}</text></g>`;
+  g+=num(118,148,1)+num(132,22,2)+num(96,100,3)+num(222,82,4);
+  return `<svg viewBox="0 0 300 170" class="fdhelpsvg" aria-hidden="true" font-family="Montserrat,system-ui,sans-serif">${g}</svg>`}
+function fieldHelpHTML(){
+  return `<section class="fdhelp" aria-label="How field practice works"><h3>How field practice works</h3>${fieldHelpSVG()}
+    <ol class="fdsteps">
+      <li><b>📍 Mark the tee.</b> Stand where you will throw from and tap <i>Mark the tee here</i>.</li>
+      <li><b>🎯 Pick a target (optional).</b> A tree, a basket, a flag. Walk to it and tap <i>This is my target</i>, then walk back. Now the app can tell you how far left or right each throw finished, and draws C1 (${C1}′) and C2 (${C2}′) circles around the target so you see which throws would leave you a putt. Forgot? You can mark it while you walk out to pick up your discs.</li>
+      <li><b>🥏 Throw your discs.</b> Choose Backhand or Forehand at the top first.</li>
+      <li><b>🚶 Walk out and tap <i>It's here</i> at each disc.</b> The app measures how far it flew. Throw another set from the same tee as often as you like.</li>
+      <li><b>🏁 Tap <i>Finish session</i></b> to see your wrap-up: distance, accuracy, consistency, and how it compares with last time.</li>
+    </ol>
+    <button type="button" class="primary fdbig" data-fd="helpok">Got it, let's throw</button>
+    <p class="small-note">Open this again any time with the <b>?</b> at the top.</p></section>`}
+// The wrap-up for one session
+function fieldWrapHTML(S){
+  const s=fieldStats(S);if(!s)return `<p class="note">No throws in this session yet.</p><div class="row fdacts"><button type="button" data-fd="resume">↻ Keep throwing</button></div>`;
+  const P=fieldPrev(S),p=P&&fieldStats(P),ever=fdSessions(S.p).filter(x=>x.t<S.t).flatMap(x=>x.throws.map(t=>t.ft)),rec=ever.length>0&&s.max>Math.max(...ever),r=Math.round;
+  const tile=(v,l,d,cls)=>`<div class="stat${cls?" "+cls:""}"><b class="num">${v}</b><span>${l}</span>${d||""}</div>`;
+  const T=[tile(s.max+"′",`longest${s.best.disc?", "+esc(s.best.disc):""}`,rec?`<i class="fdd good">🏆 your longest in the field</i>`:fdDelta("max",s,p),"win"),tile(r(s.avg)+"′","average",fdDelta("avg",s,p)),tile(s.n,s.n===1?"throw":"throws",s.sets.length>1?`<i class="fdd">in ${s.sets.length} sets</i>`:"")];
+  if(s.sd!=null)T.push(tile("±"+r(s.sd)+"′","consistency",fdDelta("sd",s,p)||`<i class="fdd">smaller is steadier</i>`));
+  if(s.online!=null)T.push(tile(s.online+"%","on line",fdDelta("online",s,p)||`<i class="fdd">within ${FD_ONLINE}′ of the ${s.aimed?"target":"middle"} line</i>`));
+  if(s.off!=null)T.push(tile(r(s.off)+"′","off line",fdDelta("off",s,p)));
+  // with a target marked: how many finished inside the putting circles around it
+  if(s.c1!=null){T.push(tile(s.c1+"%","inside C1",`<i class="fdd">within ${C1}′ of the target</i>`),tile(s.c2+"%","inside C2",fdDelta("c2",s,p)||`<i class="fdd">within ${C2}′</i>`),
+    tile(s.nearFt+"′","closest to the target",`<i class="fdd">${esc(s.near.disc||"Other disc")}</i>`))}
+  // a few plain sentences about what the numbers say
+  const say=[];
+  if(s.sets.length>1){const a=s.sets[0],b=s.sets[s.sets.length-1],dv=r(b.avg-a.avg);say.push(`Set ${a.k} averaged ${r(a.avg)}′ and set ${b.k} averaged ${r(b.avg)}′${Math.abs(dv)<10?": steady all session.":dv>0?": you warmed up as you went.":": your arm got tired toward the end."}`)}
+  if(s.styles.length>1){const B=s.styles.find(x=>x.k==="bh"),Fh=s.styles.find(x=>x.k==="fh");say.push(`Backhand averaged ${r(B.avg)}′ (${B.n}), forehand ${r(Fh.avg)}′ (${Fh.n}).`)}
+  if(s.aimed&&s.drift!=null)say.push(Math.abs(s.drift)<6?"On average your throws finished right on your target line.":`On average your throws ${driftWord(s.drift).replace("finishes","finished")} of your target line.`);
+  const B=fieldBoard(S).filter(x=>x.n>1&&x.name).sort((a,b)=>b.avg-a.avg)[0];if(B)say.push(`Best disc today: the <b>${esc(B.name)}</b>, ${r(B.avg)}′ on average over ${B.n} throws.`);
+  const old=fdSessions(S.p).filter(x=>x.t<S.t).flatMap(x=>x.throws);
+  for(const x of fieldBoard(S).filter(x=>x.name)){const q=old.filter(t=>t.disc===x.name).map(t=>t.ft);if(q.length<2)continue;const dv=r(x.avg-sum(q)/q.length);if(Math.abs(dv)>=10)say.push(`${esc(x.name)}: ${r(x.avg)}′ today, ${Math.abs(dv)}′ ${dv>0?"more":"less"} than your earlier field average.`)}
+  if(!p)say.push("This is your first wrap-up. Next session, every number here shows how much it changed.");
+  return `<section class="fdwrap"><div class="fdwraph"><span class="fdstamp" aria-hidden="true">🏁</span><span><b>Session wrap-up</b><small>${esc(S.p)} · ${fieldWhen(S.t)}${p?` · compared with ${fieldWhen(P.t)}`:""}</small></span></div>
+    <div class="stats fdtiles">${T.join("")}</div>
+    ${say.length?`<ul class="fdsay">${say.map(x=>`<li>${x}</li>`).join("")}</ul>`:""}
+    <div class="fdchart" id="fdchart">${fieldSVG(S,null)}</div><div id="fddet" class="fddet"></div><p class="small-note">Tap a dot for that throw's details.</p>${fieldBoardHTML(S)}
+    <p class="small-note">Every throw is saved on this phone and in your backups. These throws also count in each disc's stats and the Caddy.</p>
+    <div class="row fdacts"><button type="button" class="primary" data-fd="dash">🎯 Training dashboard</button><button type="button" data-fd="trend">📈 Compare sessions</button><button type="button" data-fd="resume">↻ Keep throwing</button><button type="button" data-fd="new">📍 New session</button></div></section>`}
+// One metric over every session, as a line with a dot per session (tap or hover a dot for the numbers)
+function fieldTrendSVG(R,k){
+  const M=FD_MET[k],P=R.map(x=>({S:x.S,v:M.f(x.s)})).filter(x=>x.v!=null);if(!P.length)return "";
+  const W=360,H=190,pl=44,pr=16,pt=16,pb=30,vs=P.map(x=>x.v);let lo=Math.min(...vs),hi=Math.max(...vs);
+  if(hi-lo<10){const m=(hi+lo)/2;lo=m-5;hi=m+5}
+  // round the scale to tidy numbers (5, 10, 25, 50...) so the axis reads 250′ 300′ 350′
+  {const raw=(hi-lo)*1.3/2,st=[1,2,5,10,25,50,100,250].find(x=>x>=raw)||500;lo=Math.max(0,Math.floor((lo-(hi-lo)*.15)/st)*st);hi=lo+2*st;while(hi<Math.max(...vs))hi+=st;if(k==="online"||k==="c2")hi=Math.min(100,hi)}
+  const X=i=>P.length===1?(pl+W-pr)/2:pl+i*(W-pl-pr)/(P.length-1),Y=v=>pt+(hi-v)/(hi-lo)*(H-pt-pb),f=v=>v.toFixed(1),lab=v=>(M.pre||"")+Math.round(v)+M.u;
+  const bestV=M.hi?Math.max(...vs):Math.min(...vs);let g="";
+  for(let j=0;j<=2;j++){const v=lo+(hi-lo)*j/2;g+=`<line x1="${pl}" x2="${W-pr}" y1="${f(Y(v))}" y2="${f(Y(v))}" stroke="currentColor" opacity=".12"/><text x="${pl-6}" y="${f(Y(v)+3.5)}" text-anchor="end" font-size="10" fill="currentColor" opacity=".7">${lab(v)}</text>`}
+  if(P.length>1)g+=`<polyline points="${P.map((x,i)=>f(X(i))+","+f(Y(x.v))).join(" ")}" fill="none" stroke="var(--acc)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+  P.forEach((x,i)=>{const best=x.v===bestV&&P.length>1;g+=`<g class="fdtp" data-fdopen="${x.S.id}" tabindex="0" role="button" aria-label="${fieldWhen(x.S.t)}: ${M.l} ${lab(x.v)}. Open this session"><circle cx="${f(X(i))}" cy="${f(Y(x.v))}" r="14" fill="transparent"/><circle cx="${f(X(i))}" cy="${f(Y(x.v))}" r="5" fill="${best?"#F2A93B":"var(--acc)"}" stroke="var(--card)" stroke-width="2"/><title>${fieldWhen(x.S.t)}: ${lab(x.v)}</title></g>`});
+  const last=P[P.length-1];g+=`<text x="${f(Math.min(X(P.length-1),W-pr-2))}" y="${f(Y(last.v)-10)}" text-anchor="end" font-size="11" font-weight="700" fill="currentColor">${lab(last.v)}</text>`;
+  const dl=t=>new Date(t).toLocaleDateString(undefined,{month:"short",day:"numeric"});
+  g+=`<text x="${pl}" y="${H-8}" font-size="10" fill="currentColor" opacity=".7">${dl(P[0].S.t)}</text>`+(P.length>1?`<text x="${W-pr}" y="${H-8}" text-anchor="end" font-size="10" fill="currentColor" opacity=".7">${dl(last.S.t)}</text>`:"");
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${M.l} in each field session, oldest on the left" font-family="system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif">${g}</svg>`}
+function fieldTrendHTML(){
+  const L=fdSessions(fdWho);if(!L.length)return `<p class="note">No field sessions yet for ${esc(fdWho)}. Throw one and its wrap-up shows up here.</p><div class="row fdacts"><button type="button" data-fd="back">◀ Back</button></div>`;
+  const names=[...new Set(L.flatMap(S=>S.throws.map(t=>t.disc||"")))].sort((a,b)=>!a?1:!b?-1:a.localeCompare(b));
+  if(fdTrend.disc!=="*"&&!names.includes(fdTrend.disc))fdTrend.disc="*";
+  const R=L.map(S=>({S,s:fieldStats(S,fdTrend.disc)})).filter(x=>x.s),M=FD_MET[fdTrend.m],V=R.map(x=>M.f(x.s)).filter(v=>v!=null),r=Math.round;
+  let head="";
+  if(V.length>=3){const h=Math.floor(V.length/2),a=sum(V.slice(0,h))/h,b=sum(V.slice(-h))/h,dv=r(b-a),good=(dv>0)===!!M.hi;
+    head=Math.abs(dv)<(M.u==="%"?3:5)?`Your ${M.l.toLowerCase()} is holding steady across ${V.length} sessions.`:`Your ${M.l.toLowerCase()} is ${good?"improving":"slipping"}: ${M.pre||""}${r(b)}${M.u} lately against ${M.pre||""}${r(a)}${M.u} in your first sessions.`}
+  else if(V.length)head=`${V.length===1?"One session":"Two sessions"} so far. Throw a few more and the trend shows up here.`;
+  else head=`No ${M.l.toLowerCase()} yet: ${fdTrend.m==="c2"||fdTrend.m==="tgt"?"it needs a session with a target marked":`it needs at least two throws in a session${fdTrend.m==="online"||fdTrend.m==="off"?" (and a target, or two throws to find the middle)":""}`}.`;
+  return `<section class="fdtrend"><h3>📈 Compare your sessions</h3>
+    <div class="seg fdmet" role="group" aria-label="What to compare">${Object.entries(FD_MET).map(([k,m])=>`<button type="button" data-fdm="${k}" aria-pressed="${k===fdTrend.m}">${m.l}</button>`).join("")}</div>
+    <label class="fddisc">Disc <select id="fdtdisc"><option value="*">All discs</option>${names.map(n=>`<option value="${esc(n)}"${n===fdTrend.disc?" selected":""}>${n?esc(n):"Other disc"}</option>`).join("")}</select></label>
+    <p class="fdhl">${head}</p><div class="fdchart fdtc">${fieldTrendSVG(R,fdTrend.m)}</div>${fieldForecast(R,fdTrend.m)}
+    <div class="tablewrap"><table class="fdtab"><thead><tr><th>Session</th><th>Throws</th><th>Avg</th><th>Longest</th><th>On line</th><th>In C2</th><th>±</th></tr></thead><tbody>
+    ${R.slice().reverse().map(({S,s})=>`<tr data-fdopen="${S.id}" tabindex="0"><td>${fieldWhen(S.t)}</td><td>${s.n}</td><td>${r(s.avg)}′</td><td>${s.max}′</td><td>${s.online!=null?s.online+"%":"–"}</td><td>${s.c2!=null?s.c2+"%":"–"}</td><td>${s.sd!=null?r(s.sd)+"′":"–"}</td></tr>`).join("")}</tbody></table></div>
+    <p class="small-note">Tap a session to open its wrap-up. On line = finished within ${FD_ONLINE}′ of the target line (or of the middle of your throws when no target was marked). In C2 = finished within ${C2}′ of the target you marked. ± = how much the distance varies; smaller is steadier.</p>
+    <div class="row fdacts"><button type="button" data-fd="back">◀ Back</button></div></section>`}
 function renderField(){
   const ns=names();if(!fdWho||!ns.includes(fdWho))fdWho=caddyMe();
   const S=fieldCur(),L=discs(),busy=k=>fdBusy===k,dis=fdBusy?" disabled":"";
   $("fdwho").innerHTML=ns.length>1?ns.map((n,k)=>`<button type="button" data-fw="${esc(n)}" aria-pressed="${n===fdWho}" style="--pc:${PCOL[k%4]}">${esc(n)}</button>`).join(""):"";
   const msg=`<div class="fdmsg" id="fdmsg" role="status">${esc(fdMsg)}</div>`;
+  if(fdView==="help"){$("fdbody").innerHTML=fieldHelpHTML();return}
+  if(fdView==="trend"){$("fdbody").innerHTML=fieldTrendHTML();return}
+  if(fdView==="dash"){$("fdbody").innerHTML=fieldDashHTML();return}
+  if(fdView==="wrap"&&S){$("fdbody").innerHTML=msg+fieldWrapHTML(S);return}
   if(!S){
-    $("fdbody").innerHTML=`<ol class="fdsteps"><li><b>Stand where you will throw from</b> and tap the button below. That spot is your tee.</li><li><b>Throw every disc</b> in your bag.</li><li><b>Walk out.</b> At each disc, tap its name. The app measures how far it flew.</li></ol>
+    $("fdbody").innerHTML=`<ol class="fdsteps"><li><b>Stand where you will throw from</b> and tap the button below. That spot is your tee.</li><li><b>Got a target?</b> Walk to it and tap 🎯 This is my target (you can do this later too).</li><li><b>Throw every disc</b> in your bag.</li><li><b>Walk out.</b> At each disc, tap its name. The app measures how far it flew.</li></ol>
       <button type="button" class="primary fdbig" data-fd="tee"${dis}>${busy("tee")?"Getting GPS fix…":"📍 Mark the tee here"}</button>${msg}
-      <p class="note">Pick a wide open field with a clear view of the sky. Your location is only used to measure, and it stays on this phone.</p>`+fieldPastHTML();
+      <p class="note">Pick a wide open field with a clear view of the sky. Your location is only used to measure, and it stays on this phone. <a href="#" data-fd="help">How it works</a></p>`+fieldPastHTML();
     return}
   const cur=S.throws.filter(t=>(t.set||1)===fdSet),st=fdStyle(),AT=throwsPlus().filter(t=>t.p===S.p),life=Object.fromEntries(discStats(AT).map(r=>[r.name,r]));
   const row=d=>{const t=cur.find(x=>x.disc===d.name),u=life[d.name],k="mark:"+d.name;
@@ -2253,23 +2507,22 @@ function renderField(){
   const list=main.map(row).join("")+(fdShelf?shelf.map(row).join(""):"")+
     `<div class="fdrow other${lastO&&lastO.id===fdNew?" new":""}"><span class="dmini fdq">?</span><span class="fdn"><b>Other disc</b><small>${other.length?`${other.length} marked · last ${lastO.ft}′`:"one that is not in your list"}</small></span>${lastO?`<button type="button" class="fdun" data-fdundo="${lastO.id}" aria-label="Take back the last other disc"${dis}>↩</button>`:""}<button type="button" class="fdhere" data-fdmark=""${dis}>${busy("mark:")?"Getting GPS…":"📍 It's here"}</button></div>`;
   let res="";
-  if(S.throws.length){const B=fieldBoard(S),ln=fieldLine(S),top=B[0],all=S.throws.map(t=>t.ft),mx=Math.max(1,top.max);
+  if(S.throws.length){const B=fieldBoard(S),top=B[0],all=S.throws.map(t=>t.ft),fs=fieldStats(S);
     const tile=(v,l,win)=>`<div class="stat${win?" win":""}"><b class="num">${v}</b><span>${l}</span></div>`;
-    res=`<h3>How far they flew</h3><div class="stats fdtiles">${tile(top.max+"′",`longest${top.name?", "+esc(top.name):""}`,true)}${tile(Math.round(sum(all)/all.length)+"′","average")}${tile(all.length,all.length===1?"throw":"throws")}</div>
-      <div class="fdchart" id="fdchart">${fieldSVG(S,fieldMe())}</div>
-      <div class="fdaim">${S.aim?`🎯 Left and right are measured from the spot you aimed at. <a href="#" data-fd="noaim">Remove it</a>`:`Left and right are measured from the middle of your throws. Standing at what you aimed at? <button type="button" data-fd="aim"${dis}>${busy("aim")?"Getting GPS…":"🎯 I aimed here"}</button>`}</div>
-      <div id="fdboard">${B.map((r,i)=>{const c=fieldCol(r);return `<div class="dstat"><div class="dn"><i class="fdrank" style="background:${c};color:${isLight(c)?"#0B416B":"#fff"}">${i+1}</i><b>${r.disc?`<a href="#" data-opencard="${r.disc.id}">${esc(r.name)}</a>`:esc(r.name||"Other disc")}</b>${r.disc&&r.disc.type?` <small>${esc(r.disc.type)}</small>`:""}</div>
-        <span class="track"><i style="width:${r.avg/mx*100}%"></i><i class="mx" style="left:calc(${r.max/mx*100}% - 3px)"></i></span>
-        <small>${r.n>1?`${r.n} throws · avg <b>${Math.round(r.avg)}′</b> · longest ${r.max}′`:`<b>${r.max}′</b>`}${r.side!=null&&ln&&ln.sided?` · ${driftWord(r.side)}`:""}</small></div>`}).join("")}</div>
+    res=`<h3>How far they flew</h3><div class="stats fdtiles">${tile(top.max+"′",`longest${top.name?", "+esc(top.name):""}`,true)}${tile(Math.round(sum(all)/all.length)+"′","average")}${tile(all.length,all.length===1?"throw":"throws")}${fs.c1!=null?tile(fs.c2+"%","inside C2 of the target"):""}</div>
+      <div class="fdchart" id="fdchart">${fieldSVG(S,fieldMe())}</div><div id="fddet" class="fddet"></div>
+      ${fieldBoardHTML(S)}
       <p class="small-note">Bar = average, tick = longest. These throws now count in each disc's stats and in the Caddy's "What should I throw?".</p>`}
-  $("fdbody").innerHTML=`<div class="fdhead"><div class="fdlive" id="fdlive" role="status"></div><span class="seg" role="group" aria-label="How you are throwing">${Object.entries(FD_STYLE).map(([k,l])=>`<button type="button" data-fs="${k}" aria-pressed="${k===st}">${l}</button>`).join("")}</span></div>
+  $("fdbody").innerHTML=`<div class="fdhead"><div class="fdlive" id="fdlive" role="status"></div><span class="seg" role="group" aria-label="How you are throwing">${Object.entries(FD_STYLE).map(([k,l])=>`<button type="button" data-fs="${k}" aria-pressed="${k===st}">${l}</button>`).join("")}</span>${con("shape")?`<span class="seg fdshape" role="group" aria-label="Shot shape">${Object.entries(SHAPES).map(([k,[ic,l]])=>`<button type="button" data-fsh="${k}" aria-pressed="${k===fdShape()}">${l}</button>`).join("")}</span>`:""}</div>
     <p class="note fdtip">Tee marked${S.acc?` (GPS within about ${S.acc}′)`:""}. Throw your discs, walk out, and tap each one where it lies.${S.throws.length?"":` <a href="#" data-fd="tee">${busy("tee")?"Getting GPS fix…":"Mark the tee again"}</a>`}</p>${msg}
+    <div class="fdaim${S.aim?" set":""}">${S.aim?`🎯 <b>Target set</b>, ${feet(S.tee,S.aim)}′ from the tee. Left and right, C1 and C2 are measured from it. <a href="#" data-fd="noaim">Remove it</a>`
+      :`<span>🎯 <b>Target</b> (optional): stand at what you are aiming at, then tap.${S.throws.length>1?" Without one, left and right are measured from the middle of your throws.":""}</span><button type="button" data-fd="aim"${dis}>${busy("aim")?"Getting GPS…":"🎯 This is my target"}</button>`}</div>
     <h3>${fdSet>1?`Set ${fdSet}: `:""}Tap each disc where it landed</h3>
     ${L.length?"":`<p class="note" style="margin:0 0 6px">Your disc list is empty. <a href="#" data-fd="discs">Add your discs</a> so every one gets its own distance, or just use Other disc.</p>`}
     <div class="fdlist">${list}</div>
     <div class="row fdacts">${shelf.length?`<button type="button" data-fd="shelf">${fdShelf?"Hide":"Show"} ${plural(shelf.length,"disc")} on the shelf</button>`:""}${cur.length?`<button type="button" data-fd="set">↻ Back at the tee: throw another set</button>`:""}</div>
     ${res}
-    <div class="row fdacts"><button type="button" data-fd="new">📍 Start at a new tee</button></div>`+fieldPastHTML();
+    <div class="row fdacts">${S.throws.length?`<button type="button" class="primary" data-fd="finish">🏁 Finish session</button>`:""}<button type="button" data-fd="new">📍 Start at a new tee</button></div>`+fieldPastHTML();
   fdDrawn=fieldMe();fieldLive();
 }
 async function fieldDo(what,arg){
@@ -2281,13 +2534,14 @@ async function fieldDo(what,arg){
       fieldSave(S);fdMsg=rough?`Tee marked, but${rough.replace(" GPS"," GPS")} Wait a few seconds under open sky and mark it again.`:"Tee marked. Now throw your discs.";
     }else if(S&&what==="aim"){const d=feet(S.tee,f.pt);
       if(d<60)fdMsg=`That is only ${d}′ from the tee. Walk out to what you aimed at first.`;
-      else{S.aim=f.pt.slice(0,2);fieldSave(S);fdMsg=`Aim line set, ${d}′ long. Left and right are now measured from it.`}
+      else{S.aim=f.pt.slice(0,2);fieldSave(S);fdMsg=`Target set, ${d}′ from the tee. Left and right, C1 and C2 are now measured from it.`}
     }else if(S&&what==="mark"){const ft=feet(S.tee,f.pt);
       if(ft<20)fdMsg=`You are still at the tee (${ft}′ away). Walk out to the disc, then tap it.`;
       else{const prior=arg?throwsPlus().filter(t=>t.p===S.p&&t.disc===arg&&t.kind!=="putt"&&t.ft>0&&(t.acc==null||t.acc<=50)):[],pb=prior.length>0&&ft>Math.max(...prior.map(t=>t.ft));
-        const t={id:"ft"+Date.now().toString(36)+Math.random().toString(36).slice(2,5),disc:arg||"",to:f.pt,ft,acc:f.acc,t:Date.now(),set:fdSet,style:fdStyle()};
+        const t={id:"ft"+Date.now().toString(36)+Math.random().toString(36).slice(2,5),disc:arg||"",to:f.pt,ft,acc:f.acc,t:Date.now(),set:fdSet,style:fdStyle(),...(con("shape")&&fdShape()?{shape:fdShape()}:{}),...windOf(S.tee,f.pt)};
         S.throws.push(t);fieldSave(S);fdNew=t.id;fdPB=pb?t.id:fdPB;
-        fdMsg=`${arg||"Other disc"}: ${ft}′${pb?", your longest with this disc 🏆":""}.${rough}`;
+        const tg=S.aim?feet(S.aim,f.pt):null,tw=tg==null?"":` ${tg}′ from the target${tg<=C1?", inside C1 🎯":tg<=C2?", inside C2":""}.`;
+        fdMsg=`${arg||"Other disc"}: ${ft}′${pb?", your longest with this disc 🏆":""}.${tw}${rough}`;
         if(pb){if(!chains(9,.4,.3)&&navigator.vibrate)navigator.vibrate([40,50,70])}else if(navigator.vibrate)navigator.vibrate(30)}}
   }catch(e){fdMsg=e.message||"Couldn't get a GPS fix. Try again in the open."}
   fdBusy="";renderField();
@@ -2296,14 +2550,16 @@ function fieldDelete(id){const L=fieldAll(),S=L.find(x=>x.id===id);if(!S)return;
   ls.set("cg-gone-field",[...ls.get("cg-gone-field",[]),id].slice(-200));renderField(); // remembered, so a sync never brings it back
   showUndo(`Deleted the field session from ${fieldWhen(S.t)} (${plural(S.throws.length,"throw")}).`,()=>{ls.set("cg-field",[...fieldAll(),S].sort((a,b)=>a.t-b.t));ls.set("cg-gone-field",ls.get("cg-gone-field",[]).filter(x=>x!==id));renderField()},$("fieldd"))}
 function openField(who){
-  const ns=names();fdWho=ns.includes(who)?who:caddyMe();fieldPick();fdMsg="";fdNew=fdPB="";fdBusy="";renderField();
+  const ns=names();fdWho=ns.includes(who)?who:caddyMe();fieldPick();fdMsg="";fdNew=fdPB="";fdBusy="";
+  fdView=ls.get("cg-fieldhelp",0)?"":"help"; // the first time: how it works
+  renderField();
   if(!$("fieldd").open)$("fieldd").showModal();
   clearInterval(fdTick);fdTick=setInterval(fieldLive,1000);
   if(fieldCur())fieldWatch(true); // a session is already running: you allowed location for it earlier
 }
 function fieldPick(){ // carry on with a session from the last six hours, if this player has one
   const L=fieldAll().filter(S=>S.p===fdWho).sort((a,b)=>fieldLast(a)-fieldLast(b)),last=L[L.length-1];
-  fdId=last&&Date.now()-fieldLast(last)<6*3600e3?last.id:null;fdSet=fdId?Math.max(1,...last.throws.map(t=>t.set||1)):1}
+  fdId=last&&!last.done&&Date.now()-fieldLast(last)<6*3600e3?last.id:null;fdSet=fdId?Math.max(1,...last.throws.map(t=>t.set||1)):1}
 function fieldSummary(A){const T=fieldRows().filter(t=>t.p===A),b=T.reduce((m,t)=>!m||t.ft>m.ft?t:m,null);
   return `<div class="row" style="justify-content:space-between;margin:6px 0 4px;font-size:14px"><span>🥏 <b>Field practice:</b> ${T.length?`${plural(T.length,"throw")} · longest ${b.ft}′${b.disc?" with "+esc(b.disc):""}`:"throw your whole bag in a field and measure every disc"}</span><button data-field style="min-height:36px;font-size:13px">Field</button></div>`}
 document.addEventListener("click",e=>{if(e.target.closest("[data-field]"))openField($("pa").value)});
@@ -2316,16 +2572,31 @@ $("fieldd").addEventListener("click",e=>{
     else if(k==="noaim"&&S){S.aim=null;fieldSave(S);fdMsg="Aim removed. Left and right are measured from the middle of your throws again.";renderField()}
     else if(k==="set"){fdSet++;fdNew=fdPB="";fdMsg=`Set ${fdSet}. Throw them all again from the same tee, then walk out and tap each disc.`;renderField();$("fieldd").scrollTop=0}
     else if(k==="shelf"){fdShelf=!fdShelf;renderField()}
-    else if(k==="new"){ls.set("cg-field",fieldAll().filter(x=>x.throws.length));fdId=null;fdSet=1;fdMsg="";renderField();$("fieldd").scrollTop=0}
+    else if(k==="new"){ls.set("cg-field",fieldAll().filter(x=>x.throws.length));fdId=null;fdSet=1;fdMsg="";fdView="";renderField();$("fieldd").scrollTop=0}
+    else if(k==="help"){fdView="help";renderField();$("fieldd").scrollTop=0}
+    else if(k==="helpok"){ls.set("cg-fieldhelp",1);fdView="";renderField();$("fieldd").scrollTop=0}
+    else if(k==="finish"&&S){S.done=Date.now();fieldSave(S);fdView="wrap";fdMsg="";renderField();$("fieldd").scrollTop=0;if(navigator.vibrate)navigator.vibrate([30,40,30])}
+    else if(k==="resume"&&S){delete S.done;fieldSave(S);fdSet=Math.max(1,...S.throws.map(q=>q.set||1));fdView="";fdMsg="";renderField();$("fieldd").scrollTop=0;if(fdWatch===null)fieldWatch(true)}
+    else if(k==="trend"){if(fdView!=="dash")fdBack=fdView;fdView="trend";renderField();$("fieldd").scrollTop=0}
+    else if(k==="dash"){if(fdView!=="trend")fdBack=fdView;fdView="dash";renderField();$("fieldd").scrollTop=0}
+    else if(k==="nodet"){const b=a.closest(".fddet");if(b)b.innerHTML="";$("fieldd").querySelectorAll("svg .sel").forEach(e=>e.classList.remove("sel"))}
+    else if(k==="back"){fdView=fdBack==="wrap"&&fieldCur()?"wrap":"";renderField();$("fieldd").scrollTop=0}
     else if(k==="discs")openDiscs("edit");
     return}
   if(m){fieldDo("mark",m.dataset.fdmark);return}
   if(u){const S=fieldCur();if(!S||fdBusy)return;const x=S.throws.find(q=>q.id===u.dataset.fdundo);if(!x)return;S.throws=S.throws.filter(q=>q!==x);fieldSave(S);fdMsg=`Took back ${x.disc||"the other disc"} (${x.ft}′).`;renderField();return}
-  if(w){fdWho=w.dataset.fw;fieldPick();fdMsg="";renderField();return}
+  if(w){fdWho=w.dataset.fw;fieldPick();fdMsg="";if(fdView!=="trend"&&fdView!=="help"&&fdView!=="dash")fdView="";renderField();return}
+  const fm=t.closest("[data-fdm]");if(fm){fdTrend.m=fm.dataset.fdm;renderField();return}
   if(s){ls.set("cg-fieldstyle",s.dataset.fs);renderField();return}
-  if(o){const S=fieldAll().find(x=>x.id===o.dataset.fdopen);if(!S)return;fdId=S.id;fdSet=Math.max(1,...S.throws.map(q=>q.set||1));fdMsg="";fdNew=fdPB="";renderField();$("fieldd").scrollTop=0;return}
+  const sh=t.closest("[data-fsh]");if(sh){ls.set("cg-fieldshape",fdShape()===sh.dataset.fsh?"":sh.dataset.fsh);renderField();return}
+  const dot=t.closest("[data-fdt]");if(dot){const id=dot.dataset.fdt,S=fieldAll().find(x=>x.throws.some(q=>q.id===id)),box=dot.closest("section,#fdbody").querySelector(".fddet");
+    if(S&&box){box.innerHTML=fieldThrowHTML(S,S.throws.find(q=>q.id===id),fdView==="dash");t.closest("svg").querySelectorAll(".sel").forEach(e=>e.classList.remove("sel"));dot.classList.add("sel");box.scrollIntoView({block:"nearest"})}return}
+  const fl=t.closest("[data-fdlast]");if(fl){fdDash.last=+fl.dataset.fdlast;renderField();return}
+  if(o){const S=fieldAll().find(x=>x.id===o.dataset.fdopen);if(!S)return;fdId=S.id;fdSet=Math.max(1,...S.throws.map(q=>q.set||1));fdMsg="";fdNew=fdPB="";fdView="wrap";renderField();$("fieldd").scrollTop=0;return}
   if(d)fieldDelete(d.dataset.fddel);
 });
+$("fieldd").addEventListener("change",e=>{if(e.target.id==="fdtdisc"){fdTrend.disc=e.target.value;renderField()}else if(e.target.id==="fdddisc"){fdDash.disc=e.target.value;renderField()}});
+$("fieldd").addEventListener("keydown",e=>{const o=e.target.closest&&e.target.closest("[data-fdopen]");if(o&&(e.key==="Enter"||e.key===" ")){e.preventDefault();o.click()}});
 $("fieldd").addEventListener("close",()=>{clearInterval(fdTick);fdTick=0;fieldWatch(false);renderHist();caddySoon();safetyCopy()});
 $("discd").addEventListener("close",()=>{if($("fieldd").open)renderField()});
 // ---------- Par from the Play screen: tap the big par number, pick the right one ----------
@@ -2855,6 +3126,7 @@ $("posbar").addEventListener("click",e=>{
   $("msg").textContent=`Set ${n} holes to basket ${a.dataset.allpos}. Holes without a ${a.dataset.allpos} position stay as they were.`;renderCard();
 });
 $("mtee").onclick=()=>markSpot("tee");$("mbasket").onclick=()=>markSpot("basket");
+$("hnme").onchange=e=>{const c=COURSES[draft.course];c.noteMe=c.noteMe||{};if(e.target.checked)c.noteMe[sel+1]=1;else delete c.noteMe[sel+1];saveCourses()};
 $("hnotes").oninput=e=>{const c=COURSES[draft.course];const v=e.target.value.trim();if(v)c.notes[sel+1]=e.target.value;else delete c.notes[sel+1];saveCourses()};
 $("hphotob").onclick=()=>$("hphoto").click();
 $("hphoto").onchange=async e=>{
@@ -2962,7 +3234,7 @@ function guideData(){
   const key=draft.course,c=COURSES[key],n=c.par.length,AT=allThrows(),me=gdMe();
   const H=[...Array(n).keys()].map(i=>{const x=hp(i),gft=x.tee&&x.basket?feet(x.tee,x.basket):0,e=holeElev(i+1),ok=!!e&&e.src!=="phone";
     let up=0,dn=0;if(ok)for(let k=1;k<e.pts.length;k++){const d=e.pts[k]-e.pts[k-1];if(d>0)up+=d;else dn-=d}
-    return{i,par:x.par,ft:gft||x.ft||0,gps:gft>0,tee:x.tee||null,basket:x.basket||null,pos:x.pos,dz:ok?Math.round(e.pts[e.pts.length-1]-e.pts[0]):null,up,dn,hist:holeHistory(me,i,AT),note:(c.notes||{})[i+1]||""}});
+    return{i,par:x.par,ft:gft||x.ft||0,gps:gft>0,tee:x.tee||null,basket:x.basket||null,pos:x.pos,dz:ok?Math.round(e.pts[e.pts.length-1]-e.pts[0]):null,up,dn,hist:holeHistory(me,i,AT),note:(c.notes||{})[i+1]||"",marks:sortedMarks(c,i,x)}});
   const withFt=H.filter(h=>h.ft>0),here=chrono(rounds).filter(r=>r.course===key),full=here.filter(r=>layoutKey(r)==="all");
   let rec=null,mine=null;for(const r of full)for(const p of r.players){const v=relOf(r,p),o={name:p.name,rel:v,tot:sum(p.scores),date:r.date};if(!rec||v<rec.rel)rec=o;if(p.name===me&&(!mine||v<mine.rel))mine=o}
   const diff=H.filter(h=>h.hist.n>0).map(h=>({h,d:h.hist.avg-h.par}));
@@ -3022,6 +3294,7 @@ function guideHoleSVG(G,h){
   const mine=G.AT.filter(t=>t.course===G.key&&t.h===h.i&&t.p===G.me&&t.kind==="drive"&&t.to&&!t.made&&(t.acc==null||t.acc<=50));
   for(const t of mine){const p=F.rot(toXY(t.to,F.o));if(p[0]<x0||p[0]>x0+w||p[1]<y0||p[1]>y0+hh)continue;const col=t.disc?discColor(discBy(t.disc)||{name:t.disc,id:t.disc}):"#cfd8e0";
     g+=`<circle cx="${N(p[0])}" cy="${N(p[1])}" r="${N(4.2*u)}" fill="${col}" stroke="${haloOf(col)}" stroke-width="${N(1.2*u)}" opacity=".92"><title>${esc(t.disc||"Drive")}: ${t.ft}′ on ${esc(t.date)}</title></circle>`}
+  g+=marksSVG(h.marks.map(q=>q.m),p=>F.rot(toXY(p,F.o)).map(N),u);
   g+=`<rect x="${N(-7*u)}" y="${N(-4.5*u)}" width="${N(14*u)}" height="${N(9*u)}" rx="${N(2*u)}" fill="#d5d9dd" stroke="#0B416B" stroke-width="${N(1.6*u)}"/><text x="0" y="${N(20*u)}" text-anchor="middle" font-size="${N(10*u)}" font-weight="800" font-family="Montserrat,sans-serif" fill="#fff" paint-order="stroke" stroke="#0B416B" stroke-width="${N(3*u)}">TEE</text>`+
     `<g transform="translate(0,${N(-L)})"><circle r="${N(11*u)}" fill="#fff" stroke="#fa6e00" stroke-width="${N(2.6*u)}"/><path d="M${N(-6.5*u)},${N(-5*u)}h${N(13*u)}M${N(-5*u)},${N(-5*u)}l${N(2.4*u)},${N(8*u)}M0,${N(-5*u)}v${N(8*u)}M${N(5*u)},${N(-5*u)}l${N(-2.4*u)},${N(8*u)}M${N(-5.6*u)},${N(3*u)}h${N(11.2*u)}" stroke="#0B416B" stroke-width="${N(1.5*u)}" stroke-linecap="round" fill="none"/></g>`+
     `<g transform="translate(${N(x0+w-18*u)},${N(y0+20*u)})"><circle r="${N(12*u)}" fill="#082f4e" opacity=".72"/><g transform="rotate(${N(F.deg)})"><path d="M0 ${N(-8*u)}L${N(4.2*u)} ${N(5*u)}L0 ${N(2.4*u)}L${N(-4.2*u)} ${N(5*u)}Z" fill="#fff"/></g><text y="${N(24*u)}" text-anchor="middle" font-size="${N(8.5*u)}" font-weight="800" fill="#fff" paint-order="stroke" stroke="#082f4e" stroke-width="${N(2.5*u)}">N</text></g>`;
@@ -3030,6 +3303,7 @@ function guideHoleSVG(G,h){
 }
 function guidePageHTML(G,h){
   const X=h.hist,like=h.dz!=null&&h.ft?playsLike(h.ft,h.dz):null,SG=suggestDisc(G.me,like??(h.ft||null),G.AT),notes=[];
+  for(const {w} of h.marks)notes.push(`<div>${w.ic} <b>${esc(w.l)}</b>${w.txt?" · "+esc(w.txt):""}${w.where?` <small>${esc(w.where)}</small>`:""}</div>`);
   if(h.note)notes.push(`<div>📝 ${esc(h.note)}</div>`);
   if(X.n)notes.push(`<div>📊 <b>${esc(G.me)} here:</b> average ${X.avg.toFixed(1)} (${fmt(X.avg-h.par)}) · best ${X.best} · ${X.n} round${X.n>1?"s":""}</div>`);
   if(X.drives)notes.push(`<div>🥏 Your drives here average <b>${X.drive}′</b>${X.disc?` with the ${esc(X.disc)}`:""}. The dots on the map are where they landed.</div>`);
@@ -3312,6 +3586,7 @@ function cleanCourse(c){
   for(const [h,L] of holes(c.pos))if(Array.isArray(L)&&L.length)o.pos[h]=L.slice(0,8).map((q,k)=>{q=isO(q)?q:{};const bk=pt(q.basket);return{id:LETTERS[k],par:Math.max(2,Math.min(6,q.par|0||3)),...(q.par2!=null?{par2:Math.max(2,Math.min(6,q.par2|0||3))}:{}),ft:Math.max(0,q.ft|0),...(bk?{basket:bk}:{}),...(typeof q.elev==="number"?{elev:q.elev}:{})}});
   for(const [h,v] of holes(c.lastPos))if(typeof v==="string"&&/^[A-H]$/.test(v))o.lastPos[h]=v;
   for(const [h,v] of holes(c.teeElev))if(typeof v==="number"&&Number.isFinite(v))o.teeElev[h]=v;
+  {const M=cleanMarks(c.marks,n);if(Object.keys(M).length)o.marks=M}
   if(Array.isArray(c.par2))o.par2=Array.from({length:n},(_,i)=>c.par2[i]==null?null:Math.max(2,Math.min(6,c.par2[i]|0||3)));
   // elevation profiles someone already looked up: keep only well-formed numbers
   if(isO(c.elev)){const E=Object.fromEntries(Object.entries(c.elev).filter(([k])=>/^\d{1,2}[A-H]?$/.test(k)).map(([k,e])=>[k,e&&pt(e.tee)&&pt(e.basket)&&Array.isArray(e.profile)&&e.profile.length>1&&e.profile.length<=50&&e.profile.every(Number.isFinite)
@@ -3331,6 +3606,7 @@ function mergeSpots(into,from){
   for(const [h,L] of Object.entries(from.pos||{})){const mine=(into.pos[h]=into.pos[h]||[]);for(const q of L){const x=mine.find(y=>y.id===q.id);if(!x){mine.push(q);n++}else if(q.basket&&!x.basket){x.basket=q.basket;n++}}}
   for(const [h,t] of Object.entries(from.notes||{}))if(!into.notes[h])into.notes[h]=t;
   for(const [k,e] of Object.entries(from.elev||{})){into.elev=into.elev||{};if(!into.elev[k])into.elev[k]=e}
+  n+=mergeMarks(into,from);
   return n;
 }
 // Switch the card to a course, unless a round is under way (then it just waits in the course list)
@@ -3339,14 +3615,14 @@ function useCourse(key){
   draft.course=key;draft.holes=null;draft.start=null;draft.throws=[];draft.pos={};draft.players.forEach(p=>p.scores=[]);sel=null;vb=null;saveDraft();renderCard();renderHist();return true;
 }
 // What travels when a course is shared: the course itself and nothing about the person
-const courseBody=(c,notes=true)=>({name:c.name,par:c.par,ft:c.ft,gps:c.gps,notes:notes?c.notes:{},pos:c.pos,lastPos:c.lastPos,teeElev:c.teeElev,...(c.par2?{par2:c.par2}:{}),...(c.elev?{elev:c.elev}:{})});
+const courseBody=(c,notes=true)=>({name:c.name,par:c.par,ft:c.ft,gps:c.gps,notes:notes?shareNotes(c):{},pos:c.pos,lastPos:c.lastPos,teeElev:c.teeElev,...(c.par2?{par2:c.par2}:{}),...(c.elev?{elev:c.elev}:{}),...(Object.keys(shareMarks(c)).length?{marks:shareMarks(c)}:{})});
 
 // The Share course button opens a small menu: QR code, file, or (when the library is switched on) everyone
 $("cshare").onclick=()=>{
   const c=COURSES[editKey];if(!c)return;const g=Object.values(c.gps||{}).filter(x=>x.tee||x.basket).length;
   $("cshh").textContent="Share "+c.name;$("cshsub").textContent=`${c.par.length} holes · par ${sum(c.par)}${g?` · ${g} mapped`:" · no tee or basket spots marked yet"}`;
-  $("cshopts").hidden=false;$("cshqrbox").hidden=true;$("cshpub").hidden=!LIBRARY_API;
-  if(LIBRARY_API){const S=ls.get("cg-shared",{})[editKey];$("cshpub").querySelector("small").textContent=S?`Sent for review ${whenTxt(S.t)}. You can send it again if you changed it.`:c.lib?"Suggest your changes as an update to the shared course.":"Send it to the Chain Gang course library. A person checks it before it appears."}
+  $("cshopts").hidden=false;$("cshqrbox").hidden=true;$("cshpub").hidden=!LIB_ON;
+  if(LIB_ON){const S=ls.get("cg-shared",{})[editKey];$("cshpub").querySelector("small").textContent=S?`Sent for review ${whenTxt(S.t)}. You can send it again if you changed it.`:c.lib?"Suggest your changes as an update to the shared course.":"Send it to the Chain Gang course library. A person checks it before it appears."}
   $("cshd").showModal();
 };
 $("cshfile").onclick=async()=>{
@@ -3364,13 +3640,15 @@ function packCourse(c){
   const pt=p=>p?[r5(p[0]),r5(p[1])]:0,g={},pos={};
   for(const [h,x] of Object.entries(c.gps||{}))if(x&&(x.tee||x.basket))g[h]=[pt(x.tee),pt(x.basket)];
   for(const [h,L] of Object.entries(c.pos||{}))if(L&&L.length)pos[h]=L.map(q=>({id:q.id,par:q.par,...(q.par2!=null?{par2:q.par2}:{}),...(q.ft?{ft:q.ft}:{}),...(q.basket?{basket:pt(q.basket)}:{})}));
-  return{v:1,n:c.name,p:c.par,...((c.ft||[]).some(Boolean)?{f:c.ft}:{}),...(c.par2?{q:c.par2}:{}),...(Object.keys(pos).length?{o:pos}:{}),g};
+  const mk={};for(const [h,L] of Object.entries(shareMarks(c)))if(L&&L.length)mk[h]=L.map(m=>[m.k,r5(m.pt[0]),r5(m.pt[1]),...(m.txt?[m.txt]:[])]);
+  return{v:1,n:c.name,p:c.par,...(Object.keys(mk).length?{m:mk}:{}),...((c.ft||[]).some(Boolean)?{f:c.ft}:{}),...(c.par2?{q:c.par2}:{}),...(Object.keys(pos).length?{o:pos}:{}),g};
 }
 // ...and unpacked again, checked and tidied on the way in
 function unpackCourse(P){
   if(!P||P.v!==1||!Array.isArray(P.p))throw new Error("not a course");
   const gps={};for(const [h,x] of Object.entries(P.g&&typeof P.g==="object"?P.g:{}))if(Array.isArray(x))gps[h]={...(x[0]?{tee:x[0]}:{}),...(x[1]?{basket:x[1]}:{})};
-  return cleanCourse({name:P.n,par:P.p,ft:P.f,par2:P.q,pos:P.o,gps});
+  const marks={};for(const [h,L] of Object.entries(P.m&&typeof P.m==="object"?P.m:{}))if(Array.isArray(L))marks[h]=L.filter(Array.isArray).map((x,k)=>({id:`m${h}x${k}`,k:x[0],pt:[x[1],x[2]],txt:x[3]}));
+  return cleanCourse({name:P.n,par:P.p,ft:P.f,par2:P.q,pos:P.o,gps,marks});
 }
 async function courseLink(key){return APP_URL+"#course="+b64u.enc(await zip(JSON.stringify(packCourse(COURSES[key]))))}
 let cshLink="";
@@ -3522,7 +3800,7 @@ $("cimport").onchange=async e=>{
   }catch{$("msg").textContent="That file isn't a Chain Gang course."}
 };
 
-// ---------- The shared course library (only when LIBRARY_API is set) ----------
+// ---------- The shared course library (only when LIBRARY_FILE or LIBRARY_API is set) ----------
 // Share with everyone: show exactly what will be sent, then post it to the review line.
 function openPublish(){
   const c=COURSES[editKey];if(!c)return;
@@ -3544,9 +3822,20 @@ $("pubgo").onclick=async()=>{
   $("pubgo").disabled=true;$("pubmsg").textContent="Sending…";
   try{
     if(!navigator.onLine)throw new Error("You're offline. Try again when you have signal.");
-    const r=await fetch(LIBRARY_API+"/courses/submit",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({course:courseBody(c,$("pubnotes").checked),credit,...(c.lib?{parent:c.lib.id}:{}),website:$("pubweb").value})});
-    const j=await r.json().catch(()=>({}));if(!r.ok||!j.ok)throw new Error(j.error||"The library didn't accept it. Try again in a minute.");
-    ls.set("cg-shared",{...ls.get("cg-shared",{}),[key]:{id:j.id,t:Date.now()}});
+    let j={};const body=courseBody(c,$("pubnotes").checked);
+    if(LIBRARY_API){
+      const r=await fetch(LIBRARY_API+"/courses/submit",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({course:body,credit,...(c.lib?{parent:c.lib.id}:{}),website:$("pubweb").value})});
+      j=await r.json().catch(()=>({}));if(!r.ok||!j.ok)throw new Error(j.error||"The library didn't accept it. Try again in a minute.");
+    }else{
+      // The library is files on the site, so the course goes by form to the person who looks after it:
+      // "link" opens the course in Chain Gang with one tap (to look it over), "course" is the whole course, packed small, for the library file.
+      const pk=async o=>b64u.enc(await zip(JSON.stringify(o))),spots=Object.values(c.gps||{}).reduce((a,x)=>a+(x.tee?1:0)+(x.basket?1:0),0);
+      try{await postIdea({"form-name":"course-share",subject:`[Chain Gang] Course for the library: ${c.name}`,app:"Chain Gang","course-name":c.name,
+        summary:`${c.par.length} holes, par ${sum(c.par)}, ${spots} tee and basket spots`,"mapped-by":credit,"update-of":c.lib?String(c.lib.id):"",
+        link:APP_URL+"#course="+await pk(packCourse(body)),course:await pk(body),"bot-field":$("pubweb").value})}
+      catch{throw new Error("It didn't go through. Check your signal and try again in a minute.")}
+    }
+    ls.set("cg-shared",{...ls.get("cg-shared",{}),[key]:{id:j.id||0,t:Date.now()}});
     $("pubmsg").textContent="✅ Sent. It is waiting for review and will show up in the Course library once it's approved. Thank you for mapping it.";$("pubgo").hidden=true;$("pubcancel").textContent="Done";
   }catch(err){$("pubmsg").textContent="⚠️ "+(err.message||err);$("pubgo").disabled=false}
 };
@@ -3554,16 +3843,16 @@ $("pubgo").onclick=async()=>{
 let libList=[],libPos=null;
 const libMine=id=>Object.keys(COURSES).find(k=>COURSES[k].lib&&COURSES[k].lib.id===id);
 function renderLib(){
-  const q=$("libq").value.trim().toLowerCase();let L=libList.filter(c=>!q||c.name.toLowerCase().includes(q));
+  const q=$("libq").value.trim().toLowerCase();let L=libList.filter(c=>!q||(c.name+" "+(c.place||"")).toLowerCase().includes(q));
   if(libPos)L=L.map(c=>({...c,mi:c.lat!=null?feet(libPos,[c.lat,c.lon])/5280:null})).sort((a,b)=>(a.mi??1e9)-(b.mi??1e9));
   $("libnear").setAttribute("aria-pressed",!!libPos);
   $("liblist").innerHTML=L.length?L.slice(0,150).map(c=>{const k=libMine(c.id),cur=k&&COURSES[k].lib.v>=c.v;
-    return `<div class="librow"><div><b>${esc(c.name)}</b><small>${c.holes} holes · par ${c.par}${c.mi!=null?` · ${c.mi<10?c.mi.toFixed(1):Math.round(c.mi)} mi away`:""}${c.credit?` · mapped by ${esc(c.credit)}`:""}</small></div><button type="button" data-lib="${c.id}"${cur?" disabled":""}>${k?cur?"✓ On this phone":"⬇ Update":"⬇ Add"}</button></div>`}).join("")
+    return `<div class="librow"><div><b>${esc(c.name)}</b><small>${c.place?esc(c.place)+" · ":""}${c.holes} holes · par ${c.par}${c.mi!=null?` · ${c.mi<10?c.mi.toFixed(1):Math.round(c.mi)} mi away`:""}${c.credit?` · mapped by ${esc(c.credit)}`:""}</small></div><button type="button" data-lib="${c.id}"${cur?" disabled":""}>${k?cur?"✓ On this phone":"⬇ Update":"⬇ Add"}</button></div>`}).join("")
     :`<p class="note">${libList.length?"No course matches that search.":"No shared courses yet. Be the first: open ✎ Course, then Share course."}</p>`;
 }
 async function openLibrary(){
   const C=ls.get("cg-lib",null);libList=C?C.courses:[];$("libq").value="";$("libmsg").textContent=C?"":"Loading…";renderLib();$("libd").showModal();
-  try{const r=await fetch(LIBRARY_API+"/courses");if(!r.ok)throw 0;const j=await r.json();if(!Array.isArray(j.courses))throw 0;
+  try{const r=await fetch(LIBRARY_API?LIBRARY_API+"/courses":LIBRARY_FILE,{cache:"no-cache"});if(!r.ok)throw 0;const j=await r.json();if(!Array.isArray(j.courses))throw 0;
     libList=j.courses.filter(c=>c&&Number.isFinite(c.id)&&typeof c.name==="string");ls.set("cg-lib",{t:Date.now(),courses:libList});$("libmsg").textContent=libList.length?`${plural(libList.length,"course")} shared so far.`:""}
   catch{$("libmsg").textContent=C?`No signal: showing the list saved ${whenTxt(C.t)}. Adding a course needs signal.`:"Couldn't reach the course library. Check your signal and try again."}
   renderLib();
@@ -3577,7 +3866,7 @@ $("libnear").onclick=async()=>{
 };
 $("liblist").addEventListener("click",async e=>{
   const b=e.target.closest("[data-lib]");if(!b)return;const id=+b.dataset.lib;b.disabled=true;b.textContent="Adding…";
-  try{const r=await fetch(LIBRARY_API+"/courses?id="+id);if(!r.ok)throw new Error(r.status===404?"That course is no longer in the library.":"Couldn't download it. Check your signal.");
+  try{const r=await fetch(libURL(id),{cache:"no-cache"}).catch(()=>{throw new Error("Couldn't download it. Check your signal.")});if(!r.ok)throw new Error(r.status===404?"That course is no longer in the library.":"Couldn't download it. Check your signal.");
     const j=await r.json(),o=cleanCourse(j.course),lib={id,v:j.v|0||1},have=libMine(id);let key=have;
     if(have){const old=COURSES[have];mergeSpots(o,old);COURSES[have]={...o,name:old.name,lib};saveCourses();fillCourses();vb=null;renderCard();$("libmsg").textContent=`Updated ${old.name}. Spots and notes you added yourself were kept.`}
     else{key=addCourse(o,{lib});const on=useCourse(key);$("libmsg").innerHTML=`🥏 Added <b>${esc(COURSES[key].name)}</b>.${on?" Your card is on it now.":" It's in your course list for after this round."}`}
@@ -3852,6 +4141,291 @@ function caddyPick(R){
     return row(r.disc,`${i?"Or ":""}${esc(r.name)}`,`Averages ${Math.round(r.avg)}′${r.sd?`, usually ${lo}′ to ${hi}′`:""}. ${leave<=C1?"That should leave a putt inside circle 1.":leave<=C2?`Leaves about ${leave}′: a circle 2 putt.`:r.avg<t?`Leaves about ${leave}′ to go.`:`About ${leave}′ more disc than you need: ease off or throw it on a hyzer.`}`)}).join("")+
     (t>far+C2?`<p class="note">That is longer than any of your averages. Plan on two throws: a full one, then about ${Math.round(t-far)}′.</p>`:"");
 }
+// ---------- Customize your Caddy: every extra stat is a switch, with a plain explanation of what it does and what it needs ----------
+// [key, on by default, group, icon, title, one line, how it works, what it uses]
+const CUST=[
+  ["ovals",1,0,"⭕","Landing ovals","An oval around where each disc usually lands.","For every disc with three or more field throws, the app finds the middle of its landing spots and draws an oval that holds about two throws in three. A small round oval is a disc you can trust. A long thin oval means your distance varies. A wide oval means your left and right varies.","Field practice throws you already marked. Shown on the field chart and the training dashboard."],
+  ["grade",1,0,"💯","Consistency grade","A 0 to 100 grade for how repeatable each disc is.","The grade compares how much a disc's distance varies with how far it flies. Throws that land within about 5% of the disc's average earn a grade in the 80s; a spread of 20% is around 30. It needs three measured throws with a disc.","Every measured throw, from rounds and from field practice."],
+  ["aim",1,0,"↪","Aim advice","\"Aim 15 feet right with your Destroyer.\"","Every measured throw records how far left or right of your line it finished. When a disc finishes 10 feet or more to one side on average, the Caddy tells you to aim that far the other way: in the tips, on the Play screen next to the suggested disc, and out loud when Caddy talk is on.","Throws marked on holes with a tee and a basket, and field throws."],
+  ["bylen",1,0,"📏","Scoring by hole length","Your average score on short, medium and long holes.","Holes are sorted into short (under 250 feet), medium (250 to 400) and long (over 400), using the GPS distance when the hole is mapped and the posted distance when it is not. It shows where your strokes leak.","Your saved rounds. Nothing extra to tap."],
+  ["bounce",1,0,"🪃","Bounce-back rate","How often you make par or better right after a bogey.","Touring pros track this as a mental toughness number. Every time you score over par, the next hole is a chance; par or better on it is a bounce-back.","Your saved rounds."],
+  ["putts",1,0,"🎯","Putting by distance","Made putts from each distance, in rounds and practice.","Putts are grouped by how far out you were: inside 15 feet, 15 to 25, 25 to 33 (the edge of circle 1), 33 to 50 and 50 to 66 (circle 2). The distance comes from GPS when the basket is mapped.","The ✅ Made and ✗ Missed buttons on the Play screen, and Putting practice."],
+  ["forecast",1,0,"🔮","Trend forecast","\"At this pace your drives gain 20 feet by spring.\"","In Compare sessions, the app fits a straight line through your sessions and extends it 90 days. It is a simple projection, not a promise: it needs at least three sessions a few days apart, and a few more make it steadier.","Finished field practice sessions."],
+  ["weight",1,0,"⚖","Weight and plastic","Compares two copies of the same disc, such as 175 g against 170 g.","Add the weight and the plastic to each disc (Edit discs). When two discs share a brand and the same four flight numbers, the app treats them as the same mold and compares how far each one really flies for you.","The discs in your list and their measured throws."],
+  ["lie",0,1,"🌾","Where it landed","One tap after a throw: fairway, rough, OB or water.","After you mark a throw, four small buttons appear under it. Tap where the disc ended up. You get a fairway hit rate for your drives, and a list of which discs end up in trouble most.","One extra tap per throw on the Play screen. Tap the same button again to clear it."],
+  ["shape",0,1,"↗","Shot shape","One tap after a throw: hyzer, flat, anhyzer or roller.","Tag the shape of each throw and the app works out which shape flies farthest for you and which one finishes closest to your line. In field practice the shape is picked once at the top, next to backhand and forehand.","One extra tap per throw."],
+  ["feel",0,1,"🙂","How you felt","One tap at the end of a round, from 1 to 5.","When you finish a round, the summary asks how you felt. After a few rounds the app shows your scores on good days against rough days.","One tap per round."],
+  ["weather",0,2,"🌬","Live weather and wind","Temperature and wind for where you are, saved with every throw.","The app asks the free Open-Meteo weather service for the current temperature, wind speed, gusts and wind direction. Each throw you mark is saved with the wind and whether it was a headwind, tailwind or crosswind, so later you see things like \"your drives drop 40 feet into a headwind\". The Caddy also tells you the wind on each hole.","Your location, rounded to about half a mile, is sent to open-meteo.com about every 15 minutes while you play or practice. Nothing else is sent. Off until you turn it on."],
+  ["listen",0,2,"🎙","Voice commands","Say \"Caddy, landed here\" instead of tapping.","While the Play screen is open, the phone listens for the word \"Caddy\" followed by what you want, in your own words. It looks for key words anywhere in the sentence, so \"Caddy, my drive landed here with my Destroyer\" and \"Caddy, mark my throw\" both work. Nothing happens without the word Caddy, so chatting with your group does not set it off. The Caddy answers every command out loud, and \"Caddy, undo\" takes the last one back. The screen stays awake while the Play screen is open.","The microphone, only while the Play screen is open and the screen is on (a web app cannot listen from a locked phone). The phone's own speech service turns your voice into words; in Chrome that happens on Google's servers. Works best in Chrome on Android."]];
+const CUST_GROUPS=["From what you already record","One more tap","From outside the app"];
+// Every switch is off until the player picks a setup, so a casual player sees a plain scorecard and a numbers person turns it all on with one tap.
+// The second value of each CUST row says whether the switch belongs to the "Stats" setup (numbers that cost no extra taps).
+const copt=()=>{const o=ls.get("cg-caddyopt",{});return Object.fromEntries(CUST.map(c=>[c[0],!!o[c[0]]]))};
+const CUST_SETS=[["simple","🙂","Keep it simple","Just the scorecard and the Caddy you know"],["stats","📊","Stats","Every number that costs no extra taps"],["all","🤓","Everything","Stats, plus the one-tap extras after a throw and a round"]];
+const custWant=(set,c)=>c[2]<2&&(set==="all"||(set==="stats"&&!!c[1]));
+function custSet(set){const o={...ls.get("cg-caddyopt",{})};for(const c of CUST)if(c[2]<2)o[c[0]]=custWant(set,c);ls.set("cg-caddyopt",o)}
+const custIs=()=>{const o=copt();return (CUST_SETS.find(([k])=>CUST.every(c=>c[2]>=2||o[c[0]]===custWant(k,c)))||[""])[0]};
+const custPicked=()=>ls.get("cg-caddyopt",null)!=null;
+const custSetsHTML=()=>{const now=custPicked()?custIs():null;return `<div class="custsets" role="group" aria-label="Pick a setup">${CUST_SETS.map(([k,ic,t,line])=>`<button type="button" data-custset="${k}" aria-pressed="${now===k}"><span aria-hidden="true">${ic}</span><b>${t}</b><small>${line}</small></button>`).join("")}</div>`};
+const con=k=>copt()[k];
+function renderCust(){
+  const o=copt();
+  $("custbody").innerHTML=`<p class="note">Pick what your Caddy tracks and shows. Everything stays on this phone unless a line says otherwise. Turn something off and its numbers are hidden, not deleted.</p><h3>Quick setup</h3>${custSetsHTML()}<p class="small-note">A setup flips the switches in the first two groups. Weather and voice have their own switches, because they use your location or the microphone.</p>`+
+    CUST_GROUPS.map((gn,gi)=>`<h3>${gn}</h3>`+CUST.filter(c=>c[2]===gi).map(([k,,,ic,t,line,how,uses])=>`<div class="cust${o[k]?" on":""}"><label class="custsw"><span class="custic" aria-hidden="true">${ic}</span><span class="custt"><b>${t}</b><small>${line}</small></span><input type="checkbox" role="switch" data-cust="${k}"${o[k]?" checked":""} aria-label="${t}"></label>`+
+      `<details><summary>How it works</summary><p>${how}</p>${k==="listen"?`<ul class="vhelp">${VOICE_HELP.map(([a,b])=>`<li><b>${a}</b><small>${b}</small></li>`).join("")}</ul>`:""}<p class="small-note"><b>Uses:</b> ${uses}</p></details></div>`).join("")).join("")+
+    `<div class="row fdacts"><button type="button" id="custcard" class="primary">🪪 Make my Player Card</button></div>`;
+}
+function openCust(){renderCust();if(!$("custd").open)$("custd").showModal()}
+$("custd").addEventListener("change",e=>{const k=e.target.dataset.cust;if(!k)return;ls.set("cg-caddyopt",{...ls.get("cg-caddyopt",{}),[k]:e.target.checked});
+  e.target.closest(".cust").classList.toggle("on",e.target.checked);
+  {const now=custIs();$("custd").querySelectorAll("[data-custset]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.custset===now))}
+  if(k==="weather"&&e.target.checked&&lastFix)wxSoon(lastFix.pt);if(k==="listen")listenSync()});
+$("custd").addEventListener("click",e=>{if(e.target.closest("#custcard")){e.preventDefault();openPlayerCard()}
+  const b=e.target.closest("[data-custset]");if(b){e.preventDefault();custSet(b.dataset.custset);renderCust()}});
+$("cdgame").addEventListener("click",e=>{const b=e.target.closest("[data-custset]");if(b){custSet(b.dataset.custset);renderCaddy();renderHist()}});
+$("custd").addEventListener("close",()=>{renderCaddy();renderHist();if($("play").open)renderPlay()});
+$("cdcust").onclick=openCust;
+
+// ---- one more tap: where a throw landed, and its shape ----
+const LIES={fairway:["🟢","Fairway"],rough:["🌾","Rough"],ob:["🚧","OB"],water:["💧","Water"]},SHAPES={hyzer:["↙","Hyzer"],flat:["⬆","Flat"],anhyzer:["↘","Anhyzer"],roller:["🛞","Roller"]};
+function tagRows(L){const t=L[L.length-1],o=copt();if(!t||t.made||t.kind==="putt"||!(o.lie||o.shape))return "";
+  const row=(k,lab,M)=>`<div class="tags" role="group" aria-label="${lab}"><span>${lab}</span>${Object.entries(M).map(([v,[ic,l]])=>`<button type="button" data-tag="${k}:${v}" aria-pressed="${t[k]===v}">${ic} ${l}</button>`).join("")}</div>`;
+  return (o.lie?row("lie",`Throw ${t.n} landed in:`,LIES):"")+(o.shape?row("shape",`Throw ${t.n} was a:`,SHAPES):"")}
+
+// ---- live weather (only when switched on): Open-Meteo, asked with the location rounded to about half a mile ----
+let wx=ls.get("cg-wx",null),wxBusy=false;
+const wxFresh=()=>wx&&Date.now()-wx.t<45*60e3?wx:null;
+async function wxSoon(pt){
+  if(!con("weather")||wxBusy||!pt||!navigator.onLine)return;if(wx&&Date.now()-wx.t<15*60e3&&feet(wx.at,pt)<16000)return;
+  wxBusy=true;
+  try{const j=await getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${pt[0].toFixed(2)}&longitude=${pt[1].toFixed(2)}&current=temperature_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m&temperature_unit=fahrenheit&wind_speed_unit=mph`,9000),c=j&&j.current;
+    if(c&&Number.isFinite(c.wind_speed_10m)){wx={t:Date.now(),at:[+pt[0].toFixed(2),+pt[1].toFixed(2)],temp:Math.round(c.temperature_2m),wind:Math.round(c.wind_speed_10m),gust:Math.round(c.wind_gusts_10m||0),dir:Math.round(c.wind_direction_10m||0)};ls.set("cg-wx",wx);
+      if($("play").open)renderPlay();if($("fieldd").open)fieldLive()}}catch{}
+  wxBusy=false}
+const bearing=(a,b)=>{const v=toXY(b,a);return(Math.atan2(v[0],-v[1])*180/Math.PI+360)%360};
+// How the wind meets a throw that travels on this bearing: head, tail, cross from the left ("l2r") or from the right ("r2l"), or calm
+function windRel(W,brg){if(!W||W.wind<4)return "calm";const d=((W.dir-brg)%360+540)%360-180; // 0 = straight into your face
+  return Math.abs(d)<=45?"head":Math.abs(d)>=135?"tail":d>0?"r2l":"l2r"}
+const WIND_WORD={calm:"calm",head:"a headwind",tail:"a tailwind",l2r:"a crosswind from the left",r2l:"a crosswind from the right"};
+const windOf=(from,to)=>{const W=con("weather")&&wxFresh();return W&&from&&to?{wind:{s:W.wind,d:W.dir,r:windRel(W,bearing(from,to)),f:W.temp}}:{}};
+function wxLine(brg){const W=con("weather")&&wxFresh();if(!W)return "";const r=brg==null?null:windRel(W,brg);
+  return `🌬 ${W.wind<4?"Calm":`${W.wind} mph from the ${COMPASS[Math.round(W.dir/45)%8]}`}${W.gust>=W.wind+8?`, gusts ${W.gust}`:""}${r&&r!=="calm"?` · ${WIND_WORD[r]} here`:""} · ${W.temp}°F`}
+
+// ---- stats for "Your game" ----
+const gradeOf=r=>r&&r.flights>=3&&r.sd!=null&&r.avg>0?Math.max(0,Math.min(100,Math.round(100-r.sd/r.avg*350))):null;
+function holeLenOf(key,i){const c=COURSES[key];if(!c)return 0;const g=(c.gps||{})[i+1]||{},P=(c.pos||{})[i+1],bk=g.basket||(P&&(P.find(q=>q.basket)||{}).basket);return g.tee&&bk?feet(g.tee,bk):(c.ft||[])[i]||0}
+function gameStats(me){
+  const R=chrono(rounds).filter(r=>r.players.some(p=>p.name===me)),bands={short:[],medium:[],long:[]};let chances=0,backs=0;const feel={};
+  for(const r of R){const p=r.players.find(q=>q.name===me),P=parsOf(r);let prevOver=false;
+    p.scores.forEach((s,i)=>{if(!s||!P[i]){return}const d=s-P[i],L=holeLenOf(r.course,i);if(L>0)bands[L<250?"short":L<=400?"medium":"long"].push(d);
+      if(prevOver){chances++;if(d<=0)backs++}prevOver=d>0});
+    if(r.feel){const n=p.scores.filter(Boolean).length;if(n)(feel[r.feel]=feel[r.feel]||[]).push(relOf(r,p)/n*18)}}
+  const T=allThrows().filter(t=>t.p===me),putts=T.filter(t=>t.kind==="putt"&&t.before>0).map(t=>({d:t.before,m:!!t.made})).concat(practice().filter(x=>x.p===me).map(x=>({d:x.d,m:!!x.m})));
+  return{R,bands,chances,backs,feel,T,putts}}
+const PUTT_BANDS=[[0,15,"inside 15′"],[15,25,"15 to 25′"],[25,33,"25 to 33′"],[33,50,"33 to 50′"],[50,66.01,"50 to 66′"]];
+function myGameHTML(me,ST){
+  const o=copt(),G=gameStats(me),out=[],avg=a=>sum(a)/a.length,card=(ic,t,body,key)=>`<div class="gcard" data-g="${key}"><h4><span aria-hidden="true">${ic}</span> ${t}</h4>${body}</div>`,none=t=>`<p class="note">${t}</p>`;
+  const bar=(pct,lab,val,col)=>`<div class="gbar"><span>${lab}</span><i><b style="width:${Math.max(2,Math.min(100,pct))}%${col?`;background:${col}`:""}"></b></i><em class="num">${val}</em></div>`;
+  if(o.grade){const L=ST.map(r=>({r,g:gradeOf(r)})).filter(x=>x.g!=null&&x.r.disc).sort((a,b)=>b.g-a.g);
+    out.push(card("💯","Consistency grade",L.length?L.slice(0,8).map(x=>bar(x.g,esc(x.r.name),x.g)).join("")+`<p class="small-note">100 = lands in the same place every time. ${esc(L[0].r.name)} is your most repeatable disc (±${Math.round(L[0].r.sd)}′ around ${Math.round(L[0].r.avg)}′).</p>`:none("Needs three measured throws with a disc. A field practice session gets you there fastest."),"grade"))}
+  if(o.bylen){const B=G.bands,have=Object.values(B).some(a=>a.length),worst=Object.entries(B).filter(([,a])=>a.length>=3).sort((a,b)=>avg(b[1])-avg(a[1]))[0];
+    out.push(card("📏","Scoring by hole length",have?`<div class="tst e3">${[["short","Short","under 250′"],["medium","Medium","250 to 400′"],["long","Long","over 400′"]].map(([k,l,s])=>`<div class="stat"><b class="num ${B[k].length?cls(Math.round(avg(B[k])*10)):""}">${B[k].length?fmt(Math.round(avg(B[k])*100)/100):"–"}</b><span>${l}<br>${s}<br>${B[k].length} hole${B[k].length===1?"":"s"}</span></div>`).join("")}</div>`+
+      (worst&&avg(worst[1])>0?`<p class="small-note">Average score against par, per hole. Your strokes leak most on ${worst[0]} holes (${fmt(Math.round(avg(worst[1])*100)/100)} a hole).</p>`:`<p class="small-note">Average score against par, per hole.</p>`):none("Shows up after a saved round on a course with hole distances."),"bylen"))}
+  if(o.bounce)out.push(card("🪃","Bounce-back rate",G.chances?`<div class="gbig"><b class="num">${Math.round(G.backs/G.chances*100)}%</b><span>${G.backs} of ${G.chances} times you made par or better right after going over par</span></div>`:none("Shows up once a saved round has a hole over par followed by another hole."),"bounce"));
+  if(o.putts){const rows=PUTT_BANDS.map(([a,b,l])=>{const L=G.putts.filter(x=>x.d>=a&&x.d<b);return{l,n:L.length,m:L.filter(x=>x.m).length}}).filter(x=>x.n),c1=G.putts.filter(x=>x.d<=C1),c2=G.putts.filter(x=>x.d>C1&&x.d<=C2),pc=L=>L.length?Math.round(L.filter(x=>x.m).length/L.length*100)+"%":"–";
+    out.push(card("🎯","Putting by distance",rows.length?`<div class="tst e3" style="grid-template-columns:repeat(2,minmax(0,1fr))"><div class="stat"><b class="num">${pc(c1)}</b><span>circle 1 · ${c1.length} putts</span></div><div class="stat"><b class="num">${pc(c2)}</b><span>circle 2 · ${c2.length} putts</span></div></div>`+rows.map(x=>bar(x.m/x.n*100,x.l,`${Math.round(x.m/x.n*100)}% <small>${x.m}/${x.n}</small>`)).join(""):none("Tap ✅ Made or ✗ Missed when you putt on the Play screen, or use Putting practice."),"putts"))}
+  if(o.lie){const L=G.T.filter(t=>t.lie),D=L.filter(t=>t.kind==="drive"),by={};for(const t of L)if(t.disc)(by[t.disc]=by[t.disc]||[]).push(t);
+    const bad=Object.entries(by).filter(([,a])=>a.length>=3).map(([n,a])=>({n,p:a.filter(t=>t.lie==="ob"||t.lie==="water").length/a.length*100,c:a.length})).filter(x=>x.p>0).sort((a,b)=>b.p-a.p);
+    out.push(card("🌾","Where your throws land",L.length?(D.length?`<div class="gbig"><b class="num">${Math.round(D.filter(t=>t.lie==="fairway").length/D.length*100)}%</b><span>of your drives hit the fairway (${D.filter(t=>t.lie==="fairway").length} of ${D.length})</span></div>`:"")+Object.entries(LIES).map(([k,[ic,l]])=>{const n=L.filter(t=>t.lie===k).length;return bar(n/L.length*100,`${ic} ${l}`,n)}).join("")+
+      (bad.length?`<p class="small-note">Most often in trouble (OB or water): ${bad.slice(0,3).map(x=>`${esc(x.n)} ${Math.round(x.p)}%`).join(", ")}.</p>`:""):none("After you mark a throw on the Play screen, tap Fairway, Rough, OB or Water under it."),"lie"))}
+  if(o.shape){const L=G.T.concat(fieldRows().filter(t=>t.p===me)).filter(t=>t.shape&&t.ft>0&&t.kind!=="putt"),rows=Object.entries(SHAPES).map(([k,[ic,l]])=>{const a=L.filter(t=>t.shape===k),s=a.filter(t=>t.side!=null);return{k,ic,l,n:a.length,ft:a.length?avg(a.map(t=>t.ft)):0,off:s.length?avg(s.map(t=>Math.abs(t.side))):null}}).filter(x=>x.n),mx=Math.max(1,...rows.map(x=>x.ft)),far=rows.filter(x=>x.n>=3).sort((a,b)=>b.ft-a.ft)[0],str=rows.filter(x=>x.n>=3&&x.off!=null).sort((a,b)=>a.off-b.off)[0];
+    out.push(card("↗","Shot shape",rows.length?rows.map(x=>bar(x.ft/mx*100,`${x.ic} ${x.l}`,`${Math.round(x.ft)}′ <small>${x.n}</small>`)).join("")+`<p class="small-note">Average distance by shape.${far?` Your ${far.l.toLowerCase()} throws fly farthest.`:""}${str?` Your ${str.l.toLowerCase()} throws finish closest to your line (${Math.round(str.off)}′ off on average).`:""}</p>`:none("Tap Hyzer, Flat, Anhyzer or Roller under a throw on the Play screen, or pick the shape at the top of field practice."),"shape"))}
+  if(o.weather){const L=G.T.concat(fieldRows().filter(t=>t.p===me)).filter(t=>t.wind&&t.ft>0&&(t.kind==="drive"||t.kind==="field")),g=k=>L.filter(t=>k.includes(t.wind.r)),rows=[["calm","Calm",["calm"]],["head","Headwind",["head"]],["tail","Tailwind",["tail"]],["cross","Crosswind",["l2r","r2l"]]].map(([k,l,ks])=>({k,l,a:g(ks)})).filter(x=>x.a.length),mx=Math.max(1,...rows.map(x=>avg(x.a.map(t=>t.ft)))),calm=rows.find(x=>x.k==="calm"),head=rows.find(x=>x.k==="head");
+    out.push(card("🌬","Wind",(wxLine(null)?`<p class="gnow">${wxLine(null)}</p>`:"")+(rows.length?rows.map(x=>bar(avg(x.a.map(t=>t.ft))/mx*100,x.l,`${Math.round(avg(x.a.map(t=>t.ft)))}′ <small>${x.a.length}</small>`)).join("")+`<p class="small-note">Average drive by wind.${calm&&head&&calm.a.length>=3&&head.a.length>=3?` Your drives ${avg(head.a.map(t=>t.ft))<avg(calm.a.map(t=>t.ft))?"drop":"gain"} ${Math.abs(Math.round(avg(head.a.map(t=>t.ft))-avg(calm.a.map(t=>t.ft))))}′ into a headwind.`:""}</p>`:none("Every drive you mark from now on is saved with the wind. A few rounds in different weather fills this in.")),"weather"))}
+  if(o.weight){const key=d=>d.brand&&[d.speed,d.glide,d.turn,d.fade].every(v=>v!=null&&v!=="")?[d.brand.toLowerCase().trim(),d.speed,d.glide,d.turn,d.fade].join("|"):null,grp={};
+    for(const r of ST){if(!r.disc||r.flights<3)continue;const k=key(r.disc);if(k)(grp[k]=grp[k]||[]).push(r)}
+    const sets=Object.values(grp).filter(a=>a.length>1&&new Set(a.map(r=>(r.disc.weight||"")+"|"+(r.disc.plastic||""))).size>1);
+    out.push(card("⚖","Weight and plastic",sets.length?sets.map(a=>{const mx=Math.max(...a.map(r=>r.avg));return a.sort((x,y)=>y.avg-x.avg).map(r=>bar(r.avg/mx*100,`${esc(r.name)} <small>${[r.disc.weight?r.disc.weight+" g":"",esc(r.disc.plastic||"")].filter(Boolean).join(" ")}</small>`,`${Math.round(r.avg)}′`)).join("")+`<p class="small-note">Same mold: the ${esc(a[0].name)} flies ${Math.round(a[0].avg-a[a.length-1].avg)}′ farther for you.</p>`}).join(""):none("Give two copies of the same disc the same brand and flight numbers, plus their weight and plastic (Edit discs). After three throws each, they are compared here."),"weight"))}
+  if(o.feel){const F=Object.entries(G.feel).map(([k,a])=>({k:+k,n:a.length,v:avg(a)})).sort((a,b)=>a.k-b.k),good=F.filter(x=>x.k>=4),bad=F.filter(x=>x.k<=2),w=L=>sum(L.map(x=>x.v*x.n))/sum(L.map(x=>x.n));
+    out.push(card("🙂","How you felt",F.length?F.map(x=>bar(50+Math.max(-50,Math.min(50,-x.v*2.5)),FEEL[x.k-1],`${fmt(Math.round(x.v*10)/10)} <small>${x.n}</small>`)).join("")+`<p class="small-note">Score against par, scaled to 18 holes.${good.length&&bad.length?` On good days you score ${Math.abs(Math.round((w(bad)-w(good))*10)/10)} ${w(bad)>w(good)?"better":"worse"} than on rough days.`:""}</p>`:none("When you finish a round, the summary asks how you felt. One tap."),"feel"))}
+  return out.join("")}
+const FEEL=["😫 Rough","😕 Off","😐 OK","🙂 Good","🤩 Great"];
+// ---- Voice commands on the Play screen (only when switched on in Customize your Caddy) ----
+// The phone's speech recognition turns what you say into text; a few short phrases press the same buttons a thumb would.
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let ear=null,earWant=false,earAt=0,voiceTags=null;
+// You say "Caddy" first, then what you want, in your own words: the app looks for key words anywhere in the sentence.
+const WAKE=/\b(caddy|caddie|cady|caddi|kaddy|katie|catty|daddy)\b[\s,.!]*/;
+const NUMW={one:1,two:2,to:2,too:2,three:3,four:4,for:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10};
+const VOICE_HELP=[["Caddy, landed here","marks your throw where you stand. Also: \"mark my drive\", \"my disc is here\""],["…with my Destroyer","add a disc name to any mark and it is picked for that throw"],["…in the rough","add fairway, rough, OB or water, and hyzer, flat, anhyzer or roller, to tag the throw"],
+  ["Caddy, made the putt","finishes the hole. Also: \"in the basket\", \"made it\""],["Caddy, missed","records a missed putt"],["Caddy, I got a 3","sets your score. Also \"par\", \"birdie\", \"bogey\", or \"Sam got a 4\""],
+  ["Caddy, undo","takes back the last throw or putt"],["Caddy, next hole","moves on"],["Caddy, how far","distance to the basket"],["Caddy, what should I throw","the disc that fits this distance"],
+  ["Caddy, how am I doing","your score so far"],["Caddy, where is the next tee","direction and distance"],["Caddy, weather","wind and temperature, when live weather is on"],["Caddy, read the hole","par, distance, marks and notes"],["Caddy, mark the tee","saves the tee spot for this hole"]];
+function voiceScore(j,n){const p=draft.players[j],i=sel,was=holeDone(i);if(!(n>=1&&n<=15))return null;p.scores[i]=n;stamp(p.name,i);saveDraft();renderCard();cheerSoon(j,i);
+  if(!was&&holeDone(i)){startAuto();setTimeout(holeFinished,2600)}return `${draft.players.length>1?p.name+": ":""}${n}, ${relWord(n-hp(i).par)}.`}
+function voiceDo(t){ // returns what the Caddy says back, or null when it did not understand
+  const pl=draft.players[thrower()],X=hp(sel),has=re=>re.test(t),btn=q=>$("pthrow").querySelector(q);
+  const lie=has(/\b(o\.?b\.?|out of bounds)\b/)?"ob":has(/\bwater\b/)?"water":has(/\brough\b/)?"rough":has(/\bfairway\b/)?"fairway":null,shape=has(/\banhyzer|\banny\b/)?"anhyzer":has(/\bhyzer\b/)?"hyzer":has(/\broller\b/)?"roller":has(/\bflat\b/)?"flat":null;
+  const disc=bag().concat(discs().map(d=>d.name)).find(n=>t.includes(n.toLowerCase()));
+  if(has(/\b(undo|take (that|it) back|scratch that|never ?mind)\b/)){const b=btn("[data-undo]");if(!b)return "There is nothing to undo on this hole.";b.click();return "Took it back."}
+  if(has(/\btee\b/)&&has(/\b(mark|here|save)\b/)&&!has(/next/)){const b=$("play").querySelector("#pmark[data-tee]")||(!X.tee&&$("play").querySelector("[data-spot=tee]"));if(!b)return "The tee is already marked for this hole.";b.click();return "Marking the tee."}
+  if(has(/\b(missed|miss)\b/)){const b=btn("[data-putt='0']");if(!b)return "You are not in putting range yet. Say landed here to mark your throw.";b.click();return "Missed putt marked."}
+  if(has(/\b(made|in the basket|holed|chains|drained|sank|sunk)\b/)||(has(/\bputt\b/)&&has(/\b(good|in|landed)\b/))){const b=btn("[data-putt='1']")||btn("[data-holeout]");if(!b)return "This hole is already finished.";
+    const first=b.hasAttribute("data-holeout")&&!myThrows(sel,pl.name).length;b.click();if(first)setTimeout(()=>{const c=btn("[data-holeout]");if(c)c.click()},250);return "In the basket."}
+  if(has(/\b(landed|lands|mark|is here|it'?s here|right here)\b/)){const b=$("pmark");if(!b||b.hasAttribute("data-tee"))return b?"Mark the tee first. Say mark the tee.":"This hole is already finished.";
+    if(disc){setDisc(disc);saveDraft()}voiceTags=lie||shape?{t:Date.now(),...(lie?{lie}:{}),...(shape?{shape}:{})}:null;b.click();return `Marking your throw${disc?" with the "+disc:""}.`}
+  {const who=draft.players.findIndex(p=>t.includes(p.name.toLowerCase())),j=who>=0?who:thrower(),par=X.par,m=t.match(/\b(\d{1,2})\b/),w=Object.keys(NUMW).find(k=>new RegExp(`\\b(got|had|took|scored?|made|shot|a|an|put me down for)\\s+(a |an )?${k}\\b`).test(t));
+    const n=has(/\bdouble bogey\b/)?par+2:has(/\btriple bogey\b/)?par+3:has(/\bbogey\b/)?par+1:has(/\bbirdie\b/)?par-1:has(/\beagle\b/)?par-2:has(/\bpar\b/)&&!has(/what|which/)?par:has(/\b(got|had|took|scored?|shot|put me down)\b/)&&m?+m[1]:w?NUMW[w]:null;
+    if(n!=null){const r=voiceScore(j,n);if(r)return r}}
+  if(lie||shape){const L=myThrows(sel,pl.name),x=L[L.length-1];if(!x||x.kind==="putt")return "Mark a throw first, then tell me where it landed.";if(lie)x.lie=lie;if(shape)x.shape=shape;saveDraft();renderThrows();return `Got it: ${[shape,lie==="ob"?"out of bounds":lie].filter(Boolean).join(", ")}.`}
+  if(has(/\bnext\b/)&&has(/\btee\b/)||has(/\bwhich way\b/)){const N=nextTee();return N?`Head ${N.word} about ${N.ft} feet to the hole ${N.n+1} tee.`:"I do not have the next tee on the map yet."}
+  if(has(/\bnext\b/)){$("pnext").click();return finOpen?"That was the last hole.":`Hole ${sel+1}.`}
+  if(has(/\b(how far|distance|how long)\b/)){const d=$("pdist").textContent;return /\d/.test(d)?`${parseInt(d)} feet, ${$("pdistl").textContent}.`:"I do not have a distance yet."}
+  if(has(/\b(what|which)\b.*\b(throw|disc|use)\b/)||has(/\bwhat should i\b/)){const lieP=lieOf(sel,pl.name),d=lieP&&X.basket?feet(lieP,X.basket):X.ft||null,SG=suggestDisc(pl.name,playsLike(d,elevAhead(sel,lieP))??d,throwsPlus());
+    return SG?`Try the ${SG.name}. You average ${Math.round(SG.avg)} feet with it.${aimTip(SG,true)}`:d!=null&&d<=C2?"You are inside the circle. Putt it.":"I need three measured throws with a disc before I can pick one."}
+  if(has(/\bhow('?s| am| is| are)\b.*\b(doing|round|score)\b/)||has(/\b(my|the) score\b/)){const O=new Set(playOrder()),P=curPars(),done=pl.scores.map((s,i)=>[s,P[i],i]).filter(x=>x[0]&&O.has(x[2])),rel=sum(done.map(x=>x[0]-x[1]));
+    return done.length?`${draft.players.length>1?pl.name+" is":"You are"} ${rel===0?"even":Math.abs(rel)+(rel>0?" over":" under")} through ${done.length}.`:"No holes scored yet."}
+  if(has(/\b(weather|wind|temperature)\b/)){const W=con("weather")&&wxFresh();return W?`${W.wind<4?"Calm":`Wind ${W.wind} miles an hour from the ${COMPASS[Math.round(W.dir/45)%8]}`}, ${W.temp} degrees.${X.tee&&X.basket&&W.wind>=4?` That is ${WIND_WORD[windRel(W,bearing(X.tee,X.basket))]} on this hole.`:""}`:"Live weather is off, or I have no reading yet. Turn it on in Customize your Caddy."}
+  if(has(/\b(read|describe|tell me about|what('?s| is) (the|this) hole|hole)\b/)){speakHole(true);return ""}
+  return null}
+function heard(text){
+  let t=String(text||"").toLowerCase().replace(/[.,!?]/g," ").replace(/\s+/g," ").trim();if(!t||!$("play").open||!$("pmores").hidden||finOpen)return false;
+  const m=t.match(WAKE);if(!m)return false;t=t.slice(m.index+m[0].length).trim();if(!t){sayIt("Yes?");return true}
+  const say=voiceDo(t);$("pear").classList.add("hit");setTimeout(()=>$("pear").classList.remove("hit"),900);
+  if(say===null){playSay(`🎙 I heard "${t}" but did not understand. Tap the microphone to see what you can say.`);if("speechSynthesis" in window)sayIt("Sorry, I did not get that.");return true}
+  if(say){playSay("🎙 "+say);if("speechSynthesis" in window)sayIt(say)}return true}
+// "aim 15 feet right": only when the switch is on and the disc really does finish to one side
+function aimTip(r,spokenForm){if(!con("aim")||!r||r.side==null||r.flights<5||Math.abs(r.side)<10)return "";const n=Math.round(Math.abs(r.side)/5)*5,way=r.side<0?"right":"left";return spokenForm?` Aim ${n} feet ${way}: it finishes ${r.side<0?"left":"right"} for you.`:` · aim ${n}′ ${way}`}
+function listenSync(){ // listen exactly while the Play screen is open, the page is showing and the switch is on
+  earWant=!!SR&&con("listen")&&$("play").open&&document.visibilityState==="visible";
+  const b=$("pear");if(b){b.hidden=!(con("listen")&&$("play").open);b.classList.toggle("off",!earWant);b.textContent=!SR?"🎙 Voice commands need Chrome (tap for more)":earWant?'🎙 Listening: say "Caddy, landed here"':"🎙 Voice is paused"}
+  if(!earWant){if(ear){const e=ear;ear=null;try{e.onend=null;e.abort()}catch{}}return}
+  if(ear)return;
+  try{const r=new SR();r.continuous=true;r.interimResults=false;r.lang=navigator.language||"en-US";r.maxAlternatives=3;
+    r.onresult=ev=>{for(let i=ev.resultIndex;i<ev.results.length;i++){if(!ev.results[i].isFinal)continue;const R=ev.results[i];for(let k=0;k<R.length;k++)if(heard(R[k].transcript))break}};
+    r.onerror=ev=>{if(ev.error==="not-allowed"||ev.error==="service-not-allowed"){earWant=false;ear=null;playSay("🎙 The microphone is blocked. Allow it in the browser settings to use voice commands.",true);$("pear").classList.add("off")}};
+    r.onend=()=>{ear=null;if(earWant)setTimeout(listenSync,Date.now()-earAt<1500?1500:250)}; // the browser stops listening after a pause: start again (not in a tight loop)
+    earAt=Date.now();r.start();ear=r}catch{ear=null}}
+document.addEventListener("visibilitychange",listenSync);
+
+// ---- Field practice: ovals, tapping a landing spot, and the training dashboard ----
+// The oval that holds about two throws in three: the middle of the points, stretched along the direction they spread most
+function ovalOf(P){if(P.length<3)return null;const n=P.length,mx=sum(P.map(p=>p[0]))/n,my=sum(P.map(p=>p[1]))/n;
+  const sxx=sum(P.map(p=>(p[0]-mx)**2))/(n-1),syy=sum(P.map(p=>(p[1]-my)**2))/(n-1),sxy=sum(P.map(p=>(p[0]-mx)*(p[1]-my)))/(n-1);
+  const m=(sxx+syy)/2,d=Math.sqrt(((sxx-syy)/2)**2+sxy**2),K=1.5;
+  return{cx:mx,cy:my,rx:Math.max(4,K*Math.sqrt(m+d)),ry:Math.max(4,K*Math.sqrt(Math.max(0,m-d))),deg:Math.atan2(2*sxy,sxx-syy)/2*180/Math.PI}}
+// Every field throw of a player on one shared picture: x = feet right of the line, y = feet down the line from the tee
+function fieldPoints(who,disc="*",last=0){let L=fdSessions(who);if(last)L=L.slice(-last);const out=[];
+  for(const S of L){const ln=fieldLine(S);if(!ln)continue;for(const t of S.throws){if(disc!=="*"&&t.disc!==disc)continue;const b=toXY(t.to,S.tee);out.push({t,S,x:ln.sided?fieldSideOf(ln,b):0,y:ln.sided?fieldAlong(ln,b):t.ft,sided:ln.sided,tg:S.aim?feet(S.aim,t.to):null})}}
+  return out}
+// What the app knows about one field throw (shown when its dot is tapped)
+function fieldThrowHTML(S,t,withDate){
+  const ln=fieldLine(S),b=toXY(t.to,S.tee),side=ln&&ln.sided?Math.round(fieldSideOf(ln,b)):null,tg=S.aim?feet(S.aim,t.to):null,d=t.disc?discBy(t.disc):null;
+  const same=S.throws.filter(x=>x.disc===t.disc).map(x=>x.ft),rank=S.throws.filter(x=>x.ft>t.ft).length+1,bits=[`Set ${t.set||1}`,FD_STYLE[t.style||"bh"],t.shape&&SHAPES[t.shape]?SHAPES[t.shape][1]:""].filter(Boolean);
+  const rows=[side!=null?`${Math.abs(side)<6?"On":Math.abs(side)+"′ "+(side>0?"right of":"left of")} the ${ln.aimed?"target line":"middle of your throws"}`:"",
+    tg!=null?`${tg}′ from the target${tg<=C1?", inside C1 🎯":tg<=C2?", inside C2":""}`:"",
+    `${ordN(rank)} longest of ${S.throws.length} this session${same.length>1?` · this disc averaged ${Math.round(sum(same)/same.length)}′ here`:""}`,
+    t.wind?`🌬 ${t.wind.s} mph, ${WIND_WORD[t.wind.r]||"wind"}${t.wind.f!=null?` · ${t.wind.f}°F`:""}`:"",
+    `${withDate?fieldWhen(S.t)+" · ":""}${t.t?new Date(t.t).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}):""}${t.acc?` · GPS within about ${t.acc}′`:""}`].filter(Boolean);
+  return `<div class="fddetc"><span class="dmini">${d?discSVG(d,{small:true}):`<span class="fdq" style="display:grid;place-items:center;width:32px;height:32px;border-radius:50%;border:2px dashed var(--mute)">?</span>`}</span><div><b>${esc(t.disc||"Other disc")} <span class="num">${t.ft}′</span></b><small>${bits.map(esc).join(" · ")}</small>${rows.map(r=>`<div>${esc(r)}</div>`).join("")}</div>`+
+    `<span class="fddx">${S.id===fdId?`<button type="button" data-fdundo="${t.id}" aria-label="Remove this throw">🗑</button>`:""}<button type="button" data-fd="nodet" aria-label="Close the throw details">✕</button></span></div>`}
+// ---- the training dashboard: every field throw of one player, drawn five ways ----
+let fdDash={disc:"*",last:0};
+function dashScatterSVG(P){
+  const W=360,far=Math.max(150,...P.map(p=>p.y)),step=far>450?100:50,top=Math.ceil(far*1.06/step)*step,wide=Math.max(top*.3,...P.map(p=>Math.abs(p.x)*1.2));
+  const pad={t:14,b:26};let k=(W-16)/(2*wide),H=pad.t+pad.b+top*k;if(H>430){H=430;k=(H-pad.t-pad.b)/top}
+  const X=v=>W/2+v*k,Y=v=>H-pad.b-v*k,f=v=>v.toFixed(1),by={};for(const p of P)(by[p.t.disc||""]=by[p.t.disc||""]||[]).push(p);
+  const col=n=>fieldCol({name:n,disc:n?discBy(n):null});
+  let g=`<defs><clipPath id="dsclip"><rect x="4" y="4" width="${W-8}" height="${f(H-pad.b)}" rx="10"/></clipPath></defs><rect x="4" y="4" width="${W-8}" height="${f(H-pad.b)}" rx="10" fill="#72AE5A" fill-opacity=".14"/><g clip-path="url(#dsclip)">`;
+  for(let d=step;d<=top;d+=step)g+=`<circle cx="${X(0)}" cy="${Y(0)}" r="${f(d*k)}" fill="none" stroke="currentColor" opacity="${d%100?".1":".2"}"/>`;
+  g+=`<line x1="${X(0)}" x2="${X(0)}" y1="${Y(0)}" y2="4" stroke="currentColor" opacity=".4" stroke-dasharray="3 5"/>`;
+  if(con("ovals"))for(const [n,L] of Object.entries(by)){const o=ovalOf(L.filter(p=>p.sided).map(p=>[p.x,p.y]));if(o)g+=`<ellipse class="fdoval" cx="${f(X(o.cx))}" cy="${f(Y(o.cy))}" rx="${f(o.rx*k)}" ry="${f(o.ry*k)}" transform="rotate(${f(-o.deg)} ${f(X(o.cx))} ${f(Y(o.cy))})" fill="${col(n)}" fill-opacity=".16" stroke="${col(n)}" stroke-width="1.5"><title>${esc(n||"Other disc")}: about two throws in three land inside this oval</title></ellipse>`}
+  g+=`</g>`;
+  for(let d=step;d<=top;d+=step)if(!(d%100)||top<=300)g+=`<text x="${f(X(-d*.342))}" y="${f(Y(d*.94)+3)}" text-anchor="middle" font-size="10" fill="currentColor" opacity=".7" paint-order="stroke" stroke="var(--card)" stroke-width="3">${d}′</text>`;
+  for(const p of P)g+=`<circle class="fdpt" data-fdt="${p.t.id}" cx="${f(X(p.x))}" cy="${f(Y(p.y))}" r="5" fill="${col(p.t.disc||"")}" stroke="var(--card)" stroke-width="2"><title>${esc(p.t.disc||"Other disc")}: ${p.t.ft}′</title></circle>`;
+  g+=`<text x="${X(0)}" y="${f(H-8)}" text-anchor="middle" font-size="11" font-weight="700" fill="currentColor">▲ tee</text><text x="10" y="${f(H-8)}" font-size="10" fill="currentColor" opacity=".6">◀ left</text><text x="${W-10}" y="${f(H-8)}" text-anchor="end" font-size="10" fill="currentColor" opacity=".6">right ▶</text>`;
+  const leg=Object.keys(by).sort((a,b)=>by[b].length-by[a].length).map(n=>`<span><i style="background:${col(n)}"></i>${esc(n||"Other disc")} <small>${by[n].length}</small></span>`).join("");
+  return `<svg viewBox="0 0 ${W} ${f(H)}" role="img" aria-label="Where every field throw landed, tee at the bottom, one colour per disc" font-family="system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif">${g}</svg><div class="fdleg">${leg}</div>`}
+function dashHeatSVG(P){ // landing zones: the field cut into 25-foot squares, darker where more discs land
+  const C=25,W=360,cell={};for(const p of P){const k=Math.floor(p.x/C)+"|"+Math.floor(p.y/C);cell[k]=(cell[k]||0)+1}
+  const K=Object.keys(cell).map(k=>k.split("|").map(Number)),x0=Math.min(-2,...K.map(k=>k[0])),x1=Math.max(1,...K.map(k=>k[0])),y1=Math.max(4,...K.map(k=>k[1])),nx=x1-x0+1,ny=y1+1,s=Math.min((W-50)/nx,22),mx=Math.max(...Object.values(cell)),H=ny*s+26,ox=(W-nx*s)/2;
+  let g="";for(const [k,n] of Object.entries(cell)){const [cx,cy]=k.split("|").map(Number);g+=`<rect x="${(ox+(cx-x0)*s+1).toFixed(1)}" y="${((y1-cy)*s+5).toFixed(1)}" width="${(s-2).toFixed(1)}" height="${(s-2).toFixed(1)}" rx="3" fill="#0B6FB8" fill-opacity="${(.18+.82*n/mx).toFixed(2)}"><title>${cy*C} to ${(cy+1)*C} ft out, ${cx<0?Math.abs(cx)*C+" to "+Math.abs(cx+1)*C+" ft left":cx*C+" to "+(cx+1)*C+" ft right"}: ${n} throw${n===1?"":"s"}</title></rect>`+(s>=16?`<text x="${(ox+(cx-x0)*s+s/2).toFixed(1)}" y="${((y1-cy)*s+s/2+8.5).toFixed(1)}" text-anchor="middle" font-size="10" font-weight="700" fill="${n/mx>.45?"#fff":"currentColor"}">${n}</text>`:"")}
+  for(let cy=0;cy<=y1;cy+=4)g+=`<text x="${(ox-6).toFixed(1)}" y="${((y1-cy)*s+s+3).toFixed(1)}" text-anchor="end" font-size="10" fill="currentColor" opacity=".7">${cy*C}′</text>`;
+  const zx=ox+(0-x0)*s;g+=`<line x1="${zx.toFixed(1)}" x2="${zx.toFixed(1)}" y1="4" y2="${(ny*s+6).toFixed(1)}" stroke="currentColor" opacity=".45" stroke-dasharray="3 4"/><text x="${zx.toFixed(1)}" y="${(H-4).toFixed(1)}" text-anchor="middle" font-size="10" font-weight="700" fill="currentColor">▲ tee</text>`;
+  return `<svg viewBox="0 0 ${W} ${H.toFixed(1)}" role="img" aria-label="Landing zones: 25-foot squares, darker where more throws land" font-family="system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif">${g}</svg>`}
+function dashMissSVG(P){ // left and right of the line, in 10-foot steps
+  const S=P.filter(p=>p.sided),B=10,W=360,H=150,lim=Math.min(100,Math.max(40,Math.ceil(Math.max(...S.map(p=>Math.abs(p.x)))/B)*B)),n=lim*2/B,bins=Array(n).fill(0);
+  for(const p of S){const k=Math.max(0,Math.min(n-1,Math.floor((p.x+lim)/B)));bins[k]++}
+  const mx=Math.max(...bins),bw=(W-24)/n;let g=`<line x1="12" x2="${W-12}" y1="${H-26}" y2="${H-26}" stroke="currentColor" opacity=".3"/>`;
+  bins.forEach((c,i)=>{if(!c)return;const h=c/mx*(H-48),x=12+i*bw,lo=-lim+i*B;g+=`<rect x="${(x+1).toFixed(1)}" y="${(H-26-h).toFixed(1)}" width="${(bw-2).toFixed(1)}" height="${h.toFixed(1)}" rx="4" fill="${lo<0?"#3FA7DD":"#F2A93B"}"><title>${lo<0?`${-lo-B} to ${-lo} ft left`:`${lo} to ${lo+B} ft right`}: ${c} throw${c===1?"":"s"}</title></rect><text x="${(x+bw/2).toFixed(1)}" y="${(H-30-h).toFixed(1)}" text-anchor="middle" font-size="10" font-weight="700" fill="currentColor">${c}</text>`});
+  g+=`<line x1="${W/2}" x2="${W/2}" y1="8" y2="${H-20}" stroke="currentColor" opacity=".5" stroke-dasharray="3 4"/><text x="12" y="${H-8}" font-size="10" fill="currentColor" opacity=".7">◀ ${lim}′ left</text><text x="${W/2}" y="${H-8}" text-anchor="middle" font-size="10" font-weight="700" fill="currentColor">your line</text><text x="${W-12}" y="${H-8}" text-anchor="end" font-size="10" fill="currentColor" opacity=".7">${lim}′ right ▶</text>`;
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="How many throws finished left and right of your line, in 10-foot steps" font-family="system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif">${g}</svg>`}
+function fieldDashHTML(){
+  const all=fdSessions(fdWho);if(!all.length)return `<p class="note">No field sessions yet for ${esc(fdWho)}. Throw one and the dashboard fills in.</p><div class="row fdacts"><button type="button" data-fd="back">◀ Back</button></div>`;
+  const names=[...new Set(all.flatMap(S=>S.throws.map(t=>t.disc||"")))].sort((a,b)=>!a?1:!b?-1:a.localeCompare(b));if(fdDash.disc!=="*"&&!names.includes(fdDash.disc))fdDash.disc="*";
+  const P=fieldPoints(fdWho,fdDash.disc,fdDash.last),S=P.filter(p=>p.sided),T=P.filter(p=>p.tg!=null),r=Math.round,d=P.map(p=>p.t.ft);
+  if(!P.length)return `<p class="note">No throws match.</p><div class="row fdacts"><button type="button" data-fd="back">◀ Back</button></div>`;
+  const tile=(v,l)=>`<div class="stat"><b class="num">${v}</b><span>${l}</span></div>`,nS=new Set(P.map(p=>p.S.id)).size,mean=sum(S.map(p=>p.x))/(S.length||1);
+  const FR=fieldRows().filter(t=>t.p===fdWho&&(fdDash.disc==="*"||t.disc===fdDash.disc)&&(!fdDash.last||P.some(p=>p.t.id===t.id))),LD=discStats(FR).filter(x=>x.disc&&x.flights);
+  const gauge=(pct,l,n)=>`<div class="fdgauge"><svg viewBox="0 0 120 70" aria-hidden="true"><path d="M10 62A50 50 0 0 1 110 62" fill="none" stroke="currentColor" stroke-opacity=".14" stroke-width="12" stroke-linecap="round"/><path d="M10 62A50 50 0 0 1 110 62" fill="none" stroke="#fa6e00" stroke-width="12" stroke-linecap="round" pathLength="100" stroke-dasharray="${pct} 100"/></svg><b class="num">${pct}%</b><span>${l}<small>${n}</small></span></div>`;
+  return `<section class="fddash"><h3>🎯 Shot training dashboard</h3>
+    <div class="fdfilt"><label>Disc <select id="fdddisc"><option value="*">All discs</option>${names.map(n=>`<option value="${esc(n)}"${n===fdDash.disc?" selected":""}>${n?esc(n):"Other disc"}</option>`).join("")}</select></label>
+      <span class="seg" role="group" aria-label="Which sessions">${[[0,"All"],[5,"Last 5"],[1,"Last"]].map(([k,l])=>`<button type="button" data-fdlast="${k}" aria-pressed="${fdDash.last===k}">${l}</button>`).join("")}</span></div>
+    <div class="stats fdtiles">${tile(d.length,d.length===1?"throw":"throws")+tile(r(sum(d)/d.length)+"′","average")+tile(Math.max(...d)+"′","longest")}</div>
+    <p class="small-note">${plural(nS,"session")}. Each session is turned so its target line (or the middle of its throws) points straight up.</p>
+    <h3>Where they land</h3><div class="fdchart" id="fddchart">${dashScatterSVG(P)}</div><div id="fddet" class="fddet"></div>
+    <p class="small-note">Tap a dot for that throw.${con("ovals")?" The ovals hold about two throws in three for each disc: small and round is what you want.":""}</p>
+    ${S.length>=3?`<h3>Left or right?</h3><div class="fdchart">${dashMissSVG(P)}</div><p class="fdhl">${Math.abs(mean)<6?"On average you finish right on your line.":`On average you finish ${r(Math.abs(mean))}′ ${mean>0?"right":"left"} of your line.`} ${r(S.filter(p=>Math.abs(p.x)<=FD_ONLINE).length/S.length*100)}% of throws finish within ${FD_ONLINE}′ of it.</p>`:""}
+    ${T.length?`<h3>Hitting the target</h3><div class="fdgauges">${gauge(r(T.filter(p=>p.tg<=C1).length/T.length*100),"inside C1",`${T.filter(p=>p.tg<=C1).length} of ${T.length} within ${C1}′`)}${gauge(r(T.filter(p=>p.tg<=C2).length/T.length*100),"inside C2",`${T.filter(p=>p.tg<=C2).length} of ${T.length} within ${C2}′`)}</div><p class="small-note">Only sessions with a target marked. Average finish: ${r(sum(T.map(p=>p.tg))/T.length)}′ from the target.</p>`:`<p class="note">🎯 Mark a target in your next session and this dashboard also shows how often you land inside C1 and C2.</p>`}
+    ${P.length>=4?`<h3>Landing zones</h3><div class="fdchart">${dashHeatSVG(P)}</div><p class="small-note">The field in 25-foot squares. Darker = more discs land there; the number is how many.</p>`:""}
+    ${LD.length?`<h3>Distance ladder</h3><div class="fdchart" style="max-width:none">${ladderSVG(LD,360)}</div><p class="small-note">Field throws only. Dot = average, bar = where most throws land, tick = longest.</p>`:""}
+    <div class="row fdacts"><button type="button" class="primary" data-fd="trend">📈 Compare sessions</button><button type="button" data-fd="back">◀ Back</button></div></section>`}
+// ---- Trend forecast: a straight line through the sessions, carried 90 days ahead ----
+function fieldForecast(R,k){
+  if(!con("forecast"))return "";const M=FD_MET[k],P=R.map(x=>({d:x.S.t/864e5,v:M.f(x.s)})).filter(x=>x.v!=null);if(P.length<3)return "";
+  const span=P[P.length-1].d-P[0].d;if(span<3)return `<p class="small-note">🔮 A forecast needs sessions at least a few days apart.</p>`;
+  const n=P.length,mx=sum(P.map(p=>p.d))/n,my=sum(P.map(p=>p.v))/n,sl=sum(P.map(p=>(p.d-mx)*(p.v-my)))/sum(P.map(p=>(p.d-mx)**2)),now=my+sl*(P[n-1].d-mx);
+  let then=now+sl*90;if(M.u==="%")then=Math.max(0,Math.min(100,then));then=Math.max(0,then);const dv=Math.round(then-now),when=new Date(Date.now()+90*864e5).toLocaleDateString(undefined,{month:"long"});
+  if(Math.abs(dv)<(M.u==="%"?3:5))return `<p class="small-note">🔮 At this pace your ${M.l.toLowerCase()} stays about where it is through ${when}.</p>`;
+  const good=(dv>0)===!!M.hi;
+  return `<p class="fdfore ${good?"good":"bad"}">🔮 At this pace your ${M.l.toLowerCase()} ${dv>0?"gains":"drops"} about ${Math.abs(dv)}${M.u} by ${when} (${M.pre||""}${Math.round(then)}${M.u}). <small>A straight line through ${n} sessions${n<5?": a few more sessions make it steadier":""}.</small></p>`}
+// ---- Player Card: your best numbers as a picture to share ----
+async function playerCardCanvas(me){
+  const W=1080,H=1350,MONT="Montserrat, system-ui, sans-serif",SYS="system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif";
+  await document.fonts.load("800 40px Montserrat").catch(()=>{});
+  const cv=document.createElement("canvas");cv.width=W;cv.height=H;const g=cv.getContext("2d");
+  const txt=(s,x,y,font,col,align="left",max)=>{g.font=font;g.fillStyle=col;g.textAlign=align;if(max)g.fillText(s,x,y,max);else g.fillText(s,x,y);g.textAlign="left"};
+  const bg=g.createLinearGradient(0,0,W,H);bg.addColorStop(0,"#0F4F7C");bg.addColorStop(1,"#062a45");g.fillStyle=bg;g.fillRect(0,0,W,H);
+  // a few faint flight lines across the card
+  g.strokeStyle="rgba(114,174,90,.22)";g.lineWidth=6;g.setLineDash([18,16]);for(const [a,b,c] of [[-60,520,300],[-60,900,620],[200,1400,980]]){g.beginPath();g.moveTo(a,b);g.quadraticCurveTo(W*.55,c-260,W+60,c);g.stroke()}g.setLineDash([]);
+  txt("CHAIN",70,110,`800 40px ${MONT}`,"#fff");const cw=(g.font=`800 40px ${MONT}`,g.measureText("CHAIN ").width);txt("GANG",70+cw,110,`800 40px ${MONT}`,"#72AE5A");
+  txt("PLAYER CARD",W-70,110,`700 30px ${MONT}`,"rgba(255,255,255,.8)","right");
+  let fs=120;g.font=`800 ${fs}px ${MONT}`;while(fs>56&&g.measureText(me).width>W-140){fs-=6;g.font=`800 ${fs}px ${MONT}`}
+  txt(me,70,260,`800 ${fs}px ${MONT}`,"#fff");
+  const G=gameStats(me),TP=throwsPlus().filter(t=>t.p===me),ST=discStats(TP),fl=TP.filter(t=>t.kind!=="putt"&&t.ft>0&&(t.acc==null||t.acc<=50)),long=fl.reduce((m,t)=>!m||t.ft>m.ft?t:m,null);
+  const c1=G.putts.filter(x=>x.d<=C1),gr=ST.map(r=>({r,g:gradeOf(r)})).filter(x=>x.g!=null).sort((a,b)=>b.g-a.g)[0],full=G.R.filter(r=>layoutKey(r)==="all");
+  let best=null;for(const r of full){const p=r.players.find(q=>q.name===me),v=relOf(r,p);if(!best||v<best.v)best={v,r}}
+  const fav=ST.slice().sort((a,b)=>b.n-a.n)[0],holes=sum(G.R.map(r=>r.players.find(q=>q.name===me).scores.filter(Boolean).length));
+  txt([plural(G.R.length,"round"),plural(holes,"hole"),fl.length?plural(fl.length,"measured throw"):""].filter(Boolean).join("   ·   "),70,320,`600 34px ${SYS}`,"rgba(255,255,255,.85)");
+  const S=[[long?Math.round(long.ft)+"′":"–","LONGEST THROW",long&&long.disc?long.disc:""],[c1.length?Math.round(c1.filter(x=>x.m).length/c1.length*100)+"%":"–","CIRCLE 1 PUTTING",c1.length?`${c1.filter(x=>x.m).length} of ${c1.length}`:"putt on the Play screen"],
+    [gr?String(gr.g):"–","CONSISTENCY GRADE",gr?gr.r.name:"3 throws with a disc"],[best?fmt(best.v):"–","BEST ROUND",best?(best.r.courseName||"").replace(/ \(\d+\)$/,""):"finish a full round"],
+    [G.chances?Math.round(G.backs/G.chances*100)+"%":"–","BOUNCE-BACK",G.chances?`${G.backs} of ${G.chances}`:""],[fav?fav.name:"–","GO-TO DISC",fav?plural(fav.n,"throw"):""]];
+  S.forEach(([v,l,sub],i)=>{const x=70+(i%2)*480,y=380+Math.floor(i/2)*250,w=460,h=226;g.fillStyle=i===0?"rgba(242,169,59,.2)":"rgba(255,255,255,.09)";g.beginPath();g.roundRect(x,y,w,h,28);g.fill();
+    let f=v.length>7?64:96;g.font=`800 ${f}px ${MONT}`;while(f>40&&g.measureText(v).width>w-56){f-=4;g.font=`800 ${f}px ${MONT}`}
+    txt(v,x+28,y+112,`800 ${f}px ${MONT}`,i===0?"#FFD76A":"#fff");txt(l,x+28,y+160,`700 26px ${MONT}`,"#9fd08a");if(sub)txt(sub,x+28,y+198,`500 26px ${SYS}`,"rgba(255,255,255,.75)","left",w-56)});
+  // footer: where to get the app, with a code to scan
+  const fy=1150;g.fillStyle="#72AE5A";g.fillRect(0,fy-20,W,8);
+  let qr=false;try{await loadScript("lib/qrcode.js");const q=qrcode(0,"M");q.addData(APP_URL);q.make();const n=q.getModuleCount(),px=Math.floor(150/n),s=px*n,qx=70+Math.round((158-s)/2),qy=fy+16+Math.round((158-s)/2);
+    g.fillStyle="#fff";g.beginPath();g.roundRect(70,fy+16,158,158,14);g.fill();g.fillStyle="#0B416B";for(let r=0;r<n;r++)for(let c=0;c<n;c++)if(q.isDark(r,c))g.fillRect(qx+c*px,qy+r*px,px,px);qr=true}catch{}
+  const tx=qr?260:70;txt("Free disc golf scorecard and caddy",tx,fy+70,`700 36px ${MONT}`,"#fff");txt(APP_URL.replace(/^https?:\/\//,"").replace(/\/$/,""),tx,fy+120,`600 32px ${SYS}`,"#9fd08a");txt("No sign-up. No subscription. Your data stays on your phone.",tx,fy+162,`500 24px ${SYS}`,"rgba(255,255,255,.7)","left",W-tx-60);
+  return cv}
+let pcBlob=null;
+async function openPlayerCard(){
+  const me=caddyMe(),cv=await playerCardCanvas(me);pcBlob=await new Promise(ok=>cv.toBlob(ok,"image/png"));
+  if($("pcimg").src)URL.revokeObjectURL($("pcimg").src);$("pcimg").src=URL.createObjectURL(pcBlob);$("pcimg").alt=`${me}'s Player Card: longest throw, circle 1 putting, consistency grade, best round, bounce-back and go-to disc`;
+  $("pcmsg").textContent="";if(!$("pcardd").open)$("pcardd").showModal()}
+$("pcshare").onclick=async()=>{if(!pcBlob)return;const how=await giveFile(pcBlob,`${caddyMe().replace(/[^\w-]+/g,"-").toLowerCase()||"player"}-chain-gang-card.png`,"My Chain Gang Player Card");if(how)$("pcmsg").textContent=`Player Card ${how}.`};
+$("cdcard").onclick=openPlayerCard;
 let caddyRows=[];
 function renderCaddy(){
   const me=caddyMe(),ns=names(),L=discs(),T=throwsPlus().filter(t=>t.p===me),ST=discStats(T),by=Object.fromEntries(ST.map(r=>[r.name,r]));
@@ -3868,6 +4442,9 @@ function renderCaddy(){
   const show=rows.filter(r=>r.disc.bag||r.flights).sort((a,b)=>(b.avg??b.est??-1)-(a.avg??a.est??-1));
   $("cdladh").textContent=`How far ${ns.length>1?me+" throws":"you throw"} each disc`;
   $("cdladder").innerHTML=show.length?ladderSVG(show,Math.max(300,Math.min(560,$("cdladder").clientWidth||340)))+`<p class="note" style="margin-top:2px">Dot = average. Bar = where most throws land. Tick = longest. ${show.some(r=>r.est&&!r.flights)?"A dashed circle is a guess from the disc's speed number and your other discs.":""}</p>`:`<div class="empty">No discs yet. Tap + Add a disc.</div>`;
+  {const gh=myGameHTML(me,ST);$("cdgameh").hidden=false;
+    $("cdgame").innerHTML=gh||(custPicked()?`<p class="note" id="cdgoff">Your Caddy is keeping it simple. Turn numbers on any time in 🎛 Customize your Caddy.</p>`
+      :`<div class="gcard cdstart" id="cdstart"><h4><span aria-hidden="true">🎛</span> Train your Caddy</h4><p class="note">Your Caddy can learn a lot more from the throws you already mark. Pick how much you want to see. You can change it any time.</p>${custSetsHTML()}</div>`)}
   $("cdtips").innerHTML=L.length?caddyTips(rows,me).map(([i,t])=>`<li><span aria-hidden="true">${i}</span>${esc(t)}</li>`).join(""):"";
   caddyPick(rows);
   const item=d=>{const r=by[d.name];return `<div class="cdrow"><button type="button" class="dk" data-dcard="${d.id}" aria-label="${esc(d.name)} stats">${discSVG(d,{small:true})}</button><span><button type="button" class="nm" data-dcard="${d.id}">${esc(d.name)}</button><small>${[d.type,flNums(d),r&&r.flights?`${r.flights} throw${r.flights===1?"":"s"}, avg ${Math.round(r.avg)}′`:"no throws yet"].filter(Boolean).map(esc).join(" · ")}</small></span><button type="button" data-cdbag="${d.id}">${d.bag?"To shelf":"To bag"}</button></div>`};
