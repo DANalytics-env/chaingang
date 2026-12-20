@@ -35,6 +35,9 @@ Run them yourself (needs Node 20.11 or newer and Google Chrome):
 | flight | The four numbers on a disc: the explainer, the sketch that bends as speed, glide, turn and fade change, one fixed throw, pin to compare two discs, left-handed and forehand mirrored |
 | bagmap | Bag map and "What should I buy next?": discs placed by speed and stability, the gaps that matter for this player's throw, ideas from the gaps, the player's own distances and the shelf, no shop links |
 | v38 | Fixes from the first real round: Caddy talk speaks on the walk up (and shows it is waiting), even when a tee spot is off; basket spots A/B/C on any hole from the Play screen; track throws for one player only; disc buttons in most-used order or your own |
+| stadium | Carson Ridge: Stadium as walked again in Dec 2026: a new phone has every tee and a basket on every hole; a phone that already had Stadium gets the new spots once, keeps every spot, par and note its player set, and a tee marked right at its own basket is put back at the tee |
 | offline | The service worker: opens with no signal, updates cleanly |
+
+`stadium-v38.json` is Carson Ridge: Stadium as it shipped up to version 38. The stadium test uses it as "a phone that already had the app"; the ghost and swap tests play on it (see `oldStadium` in `tabs.mjs`) because they need holes that still have spots to mark.
 
 The one package used (`playwright-core`) only drives Chrome for these tests. It is not part of the app and never reaches a player's phone.

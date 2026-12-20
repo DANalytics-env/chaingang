@@ -1,7 +1,7 @@
 // Swap courses phone to phone: phone A shows a looping QR code, phone B's camera (a stand-in fed with A's screen) reads it.
 import {chromium} from 'playwright-core';
 import {CHROME} from './env.mjs';
-import {tabAware} from './tabs.mjs';
+import {tabAware,oldStadium} from './tabs.mjs';
 const URL=process.argv[2];
 const b=await chromium.launch({executablePath:CHROME,args:['--no-sandbox','--autoplay-policy=no-user-gesture-required']});
 let fails=0;const ok=(c,m)=>{if(!c){fails++;console.log('  ✗ FAIL',m)}else console.log('  ✓',m)};
@@ -9,6 +9,7 @@ const errs=[];
 async function phone(){
   const ctx=await b.newContext({viewport:{width:390,height:800},deviceScaleFactor:2,isMobile:true,hasTouch:true,serviceWorkers:'block'});
   await ctx.route(u=>!/^http:\/\/localhost/.test(u.href),r=>r.abort());
+  await oldStadium(ctx); // Stadium as it was up to version 38: holes 1 and 2 still have spots to mark
   const p=tabAware(await ctx.newPage());p.on('pageerror',e=>errs.push(e.message+' | '+(e.stack||'').split('\n').slice(1,3).join(' | ')));
   p.on('console',m=>{if(m.type()==='error'&&!/404|ERR_FAILED|ERR_TUNNEL/.test(m.text()))errs.push('CONSOLE '+m.text())});
   await p.addInitScript(()=>{localStorage.setItem('cg-seen-info','true');

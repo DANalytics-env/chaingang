@@ -24,45 +24,58 @@ const GOOGLE_CLIENT_ID="";
 const COUNT_CODE="danalytics";
 // Built-in courses. Everything here is just the starting point: once the app runs, courses live in
 // browser storage ("cg-courses") so you can edit them, add tee/basket spots, notes and photos.
-// Tee and basket spots for Stadium come from GPS-tagged photos (data/photo_points.csv). [lat, lon, elevation ft from the phone]
+// Tee and basket spots for Stadium: walked and marked in the app in Dec 2026 (every tee, and a basket on every hole).
+// [lat, lon, elevation ft from the phone]. Baskets of holes with A/B/C/D positions are in STADIUM_POS below.
+// Hole 11 keeps its older tee spot from a GPS-tagged photo.
 const STADIUM_GPS={
-  1:{tee:[39.1955018,-119.6839134,4822.8]},
-  3:{tee:[39.1975781,-119.6837398,4832.7],basket:[39.1980799,-119.6844193,4842.5]},
-  4:{tee:[39.1982012,-119.6848407,4849.1],basket:[39.1986624,-119.685945,4836.0]},
-  5:{tee:[39.1988751,-119.6857516,4855.6],basket:[39.1991617,-119.68674,4832.7]},
-  6:{tee:[39.1988274,-119.6872157,4819.6],basket:[39.198076,-119.6873554,4796.6]},
-  7:{tee:[39.1984659,-119.6869721,4813.0]},
-  8:{tee:[39.1970792,-119.6863302,4799.9]},
-  9:{tee:[39.1976154,-119.6855823,4829.4],basket:[39.1982149,-119.6865639,4813.0]},
-  10:{tee:[39.1984493,-119.6869035,4819.6],basket:[39.1979305,-119.6852616,4849.1]},
-  11:{tee:[39.1978402,-119.6849329,4842.5],basket:[39.1973999,-119.6840561,4822.8]},
-  12:{basket:[39.1970273,-119.6852282,4799.9]},
-  13:{tee:[39.1966452,-119.6849498,4806.4],basket:[39.1964364,-119.6855775,4836.0]}
+  1:{tee:[39.1954811,-119.6839346,4823.7]},
+  2:{tee:[39.1958372,-119.6850846,4827.9],basket:[39.1967535,-119.6839276,4833.4]},
+  3:{tee:[39.197605,-119.6837656,4840.9]},
+  4:{tee:[39.1982435,-119.6848721,4857.6]},
+  5:{tee:[39.198905,-119.6857617,4863]},
+  6:{tee:[39.1988644,-119.6872333,4828.5]},
+  7:{tee:[39.1984582,-119.6869473,4831]},
+  8:{tee:[39.197104,-119.6862909,4812.8]},
+  9:{tee:[39.1976112,-119.6855705,4826.3]},
+  10:{tee:[39.1984552,-119.6869329,4825.9]},
+  11:{tee:[39.1978402,-119.6849329,4842.5]},
+  12:{tee:[39.1970978,-119.6845939,4828.8],basket:[39.1970386,-119.6852188,4804.7]},
+  13:{tee:[39.1966889,-119.6849338,4819.1]},
+  14:{tee:[39.1969407,-119.6865814,4798.5],basket:[39.1961189,-119.6870634,4802]},
+  15:{tee:[39.1960236,-119.6865773,4833.5],basket:[39.1967721,-119.6860519,4855.6]},
+  16:{tee:[39.1964958,-119.685966,4846.9],basket:[39.195575,-119.6859777,4845.4]},
+  17:{tee:[39.195137,-119.6860359,4845],basket:[39.1950351,-119.6852619,4877]},
+  18:{tee:[39.1955242,-119.6852292,4861.9],basket:[39.194399,-119.6843915,4854.5]}
 };
+// The spots Stadium shipped with before that walk. Only used once, to tell a spot the app put there from one a player marked.
+const STADIUM_OLD={tee:{1:[39.1955018,-119.6839134],3:[39.1975781,-119.6837398],4:[39.1982012,-119.6848407],5:[39.1988751,-119.6857516],6:[39.1988274,-119.6872157],7:[39.1984659,-119.6869721],8:[39.1970792,-119.6863302],9:[39.1976154,-119.6855823],10:[39.1984493,-119.6869035],11:[39.1978402,-119.6849329],13:[39.1966452,-119.6849498]},
+  basket:{3:[39.1980799,-119.6844193],4:[39.1986624,-119.685945],5:[39.1991617,-119.68674],6:[39.198076,-119.6873554],9:[39.1982149,-119.6865639],10:[39.1979305,-119.6852616],11:[39.1973999,-119.6840561],12:[39.1970273,-119.6852282],13:[39.1964364,-119.6855775]}};
 const PCOL=["var(--p0)","var(--p1)","var(--p2)","var(--p3)"];
 // Basket positions (A/B/C/D) read off the Carson Ridge tee signs, Dec 2026: distance, par (blue
-// "intermediate" row) and elevation change from the tee to that basket. basket = GPS from a photo.
+// "intermediate" row) and elevation change from the tee to that basket. basket = GPS, marked at the basket in the app.
 // lastPos = where the screw on each sign pointed that day.
 // par = blue "intermediate" row, par2 = black "advanced" row (only stored when it differs)
 const P=(id,ft,par,elev,basket,par2)=>({id,ft,par,...(par2!=null&&par2!==par?{par2}:{}),...(elev!=null?{elev}:{}),...(basket?{basket}:{})});
 const SG=STADIUM_GPS;
 const STADIUM_POS={
-  1:[P("A",245,3),P("B",290,3)],
-  3:[P("A",177,3,7),P("B",256,3,12,SG[3].basket),P("C",280,3,15)],
-  4:[P("A",270,3,-7),P("B",306,3,-9),P("C",366,3,-12,SG[4].basket)],
-  5:[P("A",275,3,-13),P("B",316,3,-17,SG[5].basket),P("C",461,4,null,null,3)],
-  6:[P("A",234,3,-27),P("B",287,3,-20,SG[6].basket),P("C",367,4,-25,null,3)],
-  7:[P("A",420,3,-48),P("B",432,3,-37),P("C",584,5,-59,null,4)],
-  8:[P("A",215,3,4),P("B",265,3,9),P("C",325,3,15),P("D",350,4,18,null,3)],
-  9:[P("A",262,3,-9),P("B",305,3,-28),P("C",365,3,-13,SG[9].basket)],
-  10:[P("A",355,4,0,null,3),P("B",420,4,16,null,3),P("C",503,4,27,null,3),P("D",527,5,31,SG[10].basket,4)],
-  11:[P("A",295,3,-21),P("B",297,3,-21,SG[11].basket)],
-  13:[P("A",200,3,23,SG[13].basket),P("B",217,3,22),P("C",240,3,6)]
+  1:[P("A",245,3,null,[39.1955269,-119.6847621,4832.3]),P("B",290,3)],
+  3:[P("A",177,3,7),P("B",256,3,12,[39.1981094,-119.6844277,4851.7]),P("C",280,3,15)],
+  4:[P("A",270,3,-7),P("B",306,3,-9),P("C",366,3,-12,[39.1986682,-119.6860214,4843.4])],
+  5:[P("A",275,3,-13),P("B",316,3,-17,[39.1991543,-119.6867675,4848.3]),P("C",461,4,null,null,3)],
+  6:[P("A",234,3,-27),P("B",287,3,-20,[39.1980834,-119.6873781,4817.7]),P("C",367,4,-25,null,3)],
+  7:[P("A",420,3,-48),P("B",432,3,-37,[39.1973484,-119.6864834,4785.4]),P("C",584,5,-59,null,4)],
+  8:[P("A",215,3,4),P("B",265,3,9),P("C",325,3,15,[39.1974264,-119.6852165,4820.5]),P("D",350,4,18,null,3)],
+  9:[P("A",262,3,-9),P("B",305,3,-28),P("C",365,3,-13,[39.198209,-119.6865774,4813])],
+  10:[P("A",355,4,0,null,3),P("B",420,4,16,null,3),P("C",503,4,27,null,3),P("D",527,5,31,[39.1979841,-119.6854492,4859.6],4)],
+  11:[P("A",295,3,-21),P("B",297,3,-21,[39.1973786,-119.6840128,4840.5])],
+  13:[P("A",200,3,23,[39.1964595,-119.6856071,4840.2]),P("B",217,3,22),P("C",240,3,6)]
 };
+// Hill profiles for the spots above (heights along the line from tee to basket), looked up when they were marked.
+const STADIUM_ELEV={"2":{"tee":[39.1958372,-119.6850846],"basket":[39.1967535,-119.6839276],"profile":[4898.3,4881.9,4881.9,4881.9,4881.9,4881.9,4881.9,4881.9,4881.9,4881.9,4891.7,4904.9,4904.9],"src":"open-meteo"},"12":{"tee":[39.1971029,-119.6845786],"basket":[39.1970563,-119.6851787],"profile":[4895,4895,4895,4895,4895,4895,4895,4895,4895,4868.8,4868.8,4868.8,4868.8],"src":"open-meteo"},"14":{"tee":[39.1969407,-119.6865814],"basket":[39.1961425,-119.6870301],"profile":[4855.6,4855.6,4855.6,4836,4836,4816.3,4816.3,4816.3,4816.3,4816.3,4816.3,4816.3,4816.3],"src":"open-meteo"},"15":{"tee":[39.1960236,-119.6865773],"basket":[39.1967721,-119.6860519],"profile":[4865.5,4865.5,4865.5,4865.5,4865.5,4865.5,4865.5,4865.5,4865.5,4865.5,4865.5,4855.6,4855.6],"src":"open-meteo"},"16":{"tee":[39.1965148,-119.6859829],"basket":[39.1955819,-119.6859835],"profile":[4865.5,4865.5,4865.5,4865.5,4865.5,4865.5,4865.5,4865.5,4865.5,4885.2,4885.2,4885.2,4885.2],"src":"open-meteo"},"17":{"tee":[39.195137,-119.6860359],"basket":[39.1950351,-119.6852619],"profile":[4885.2,4885.2,4885.2,4885.2,4908.1,4908.1,4908.1,4908.1,4908.1,4908.1,4908.1,4908.1,4908.1],"src":"open-meteo"},"18":{"tee":[39.1955151,-119.685285],"basket":[39.1943596,-119.6843277],"profile":[4908.1,4908.1,4908.1,4908.1,4901.6,4901.6,4931.1,4931.1,4931.1,4931.1,4931.1,4931.1,4931.1],"src":"open-meteo"},"1A":{"tee":[39.1954811,-119.6839346],"basket":[39.1955269,-119.6847621],"profile":[4895,4895,4895,4895,4901.6,4901.6,4901.6,4901.6,4901.6,4901.6,4901.6,4901.6,4901.6],"src":"open-meteo"},"3B":{"tee":[39.197605,-119.6837656],"basket":[39.1980799,-119.6844193],"profile":[4918,4918,4918,4918,4918,4918,4918,4918,4921.3,4921.3,4921.3,4921.3,4921.3],"src":"open-meteo"},"4C":{"tee":[39.1982435,-119.6848721],"basket":[39.1986624,-119.685945],"profile":[4921.3,4921.3,4898.3,4924.5,4924.5,4924.5,4924.5,4924.5,4924.5,4924.5,4924.5,4911.4,4911.4],"src":"open-meteo"},"5B":{"tee":[39.198905,-119.6857617],"basket":[39.1991543,-119.6867675],"profile":[4924.5,4911.4,4911.4,4911.4,4911.4,4911.4,4911.4,4911.4,4911.4,4911.4,4911.4,4881.9,4881.9],"src":"open-meteo"},"6B":{"tee":[39.1988644,-119.6872333],"basket":[39.198076,-119.6873554],"profile":[4881.9,4881.9,4881.9,4881.9,4881.9,4881.9,4881.9,4881.9,4881.9,4862.2,4862.2,4862.2,4862.2],"src":"open-meteo"},"7B":{"tee":[39.1984582,-119.6869473],"basket":[39.1973484,-119.6864834],"profile":[4892.5,4889.2,4885.8,4881.4,4876.1,4870.9,4864.8,4858.3,4854.9,4857.3,4853.9,4846.9,4844],"src":"usgs"},"8C":{"tee":[39.1971151,-119.6863419],"basket":[39.1974482,-119.6852347],"profile":[4855.6,4855.6,4855.6,4855.6,4855.6,4855.6,4868.8,4868.8,4868.8,4868.8,4868.8,4868.8,4868.8],"src":"open-meteo"},"9C":{"tee":[39.1976112,-119.6855705],"basket":[39.1982149,-119.6865639],"profile":[4898.3,4898.3,4898.3,4898.3,4881.9,4881.9,4881.9,4881.9,4881.9,4881.9,4881.9,4881.9,4881.9],"src":"open-meteo"},"10D":{"tee":[39.1984552,-119.6869329],"basket":[39.1979841,-119.6854492],"profile":[4881.9,4881.9,4881.9,4911.4,4881.9,4881.9,4881.9,4881.9,4881.9,4898.3,4898.3,4898.3,4898.3],"src":"open-meteo"},"13A":{"tee":[39.1966452,-119.6849498],"basket":[39.1964323,-119.6855869],"profile":[4881.9,4898.3,4898.3,4898.3,4898.3,4898.3,4898.3,4898.3,4898.3,4898.3,4898.3,4898.3,4898.3],"src":"open-meteo"}};
 const STADIUM_LAST={1:"A",3:"B",4:"C",5:"B",6:"B",7:"B",8:"C",9:"C",10:"D",11:"B",13:"A"};
 const STADIUM_TEE_ELEV={1:4901,3:4911,4:4927,5:4933,6:4898,8:4883,9:4891,10:4893,11:4917,13:4883};
 const BUILTIN={
-  stadium:{name:"Carson Ridge: Stadium",builtin:true,par:[3,4,3,3,3,3,3,3,3,4,3,3,3,3,3,3,3,3],ft:[251,564,171,306,271,287,411,267,288,512,294,191,238,224,243,371,216,314],gps:STADIUM_GPS,notes:{},pos:STADIUM_POS,lastPos:STADIUM_LAST,teeElev:STADIUM_TEE_ELEV},
+  stadium:{name:"Carson Ridge: Stadium",builtin:true,rev:2,par:[3,4,3,3,3,3,3,3,3,4,3,3,3,3,3,3,3,5],ft:[251,564,171,306,271,287,411,267,288,512,294,191,238,224,243,371,216,314],gps:STADIUM_GPS,notes:{},pos:STADIUM_POS,lastPos:STADIUM_LAST,teeElev:STADIUM_TEE_ELEV,elev:STADIUM_ELEV},
   pony:{name:"Carson Ridge: Pony Express",builtin:true,par:[3,3,3,3,3,3,3,3,3],ft:[150,114,182,134,85,163,271,179,134],gps:{},notes:{}}
 };
 const $=id=>document.getElementById(id);
@@ -113,6 +126,23 @@ for(const [k,b] of Object.entries(BUILTIN)){const c=COURSES[k];if(b.pos&&!c.pos)
   for(const h of Object.keys(b.pos))if(c.gps[h]&&c.gps[h].basket&&b.gps[h]&&String(c.gps[h].basket)===String(b.gps[h].basket))delete c.gps[h].basket}}
 for(const [k,b] of Object.entries(BUILTIN)){const c=COURSES[k];if(b.pos&&c.pos&&!c.levelsSeeded){c.levelsSeeded=1;
   for(const [h,L] of Object.entries(b.pos))for(const q of L){const m=(c.pos[h]||[]).find(x=>x.id===q.id);if(m&&q.par2!=null&&m.par2==null)m.par2=q.par2}}}
+// Stadium was walked again in Dec 2026. BUILTIN.stadium.rev says which set of spots this is. A phone that already holds
+// Stadium gets the new spots once, and only where its spot is still the one the app shipped with (or it has none), so a
+// spot a player marked themselves stays. One exception: a tee marked within 40 ft of its own basket is a slip and is replaced.
+{const b=BUILTIN.stadium,c=COURSES.stadium;if(c&&(c.rev||1)<b.rev){
+  const O=STADIUM_OLD,same=(a,o)=>!!(a&&o&&Math.abs(a[0]-o[0])<2e-6&&Math.abs(a[1]-o[1])<2e-6),
+    close=(a,o)=>Math.hypot((a[0]-o[0])*364000,(a[1]-o[1])*282000)<40;
+  c.gps=c.gps||{};c.pos=c.pos||{};
+  for(const [h,L] of Object.entries(b.pos))for(const q of L){if(!q.basket)continue;
+    const m=(c.pos[h]||[]).find(x=>x.id===q.id);if(m&&(!m.basket||same(m.basket,O.basket[h])))m.basket=q.basket.slice()}
+  for(const [h,n] of Object.entries(b.gps)){const g=c.gps[h]=c.gps[h]||{},L=c.pos[h]&&c.pos[h].length?c.pos[h]:null;
+    if(L&&g.basket&&same(g.basket,O.basket[h]))delete g.basket; // left over from before positions existed
+    if(n.basket&&!L&&(!g.basket||same(g.basket,O.basket[h])))g.basket=n.basket.slice();
+    const bs=L?L.map(q=>q.basket).filter(Boolean):g.basket?[g.basket]:[];
+    if(n.tee&&(!g.tee||same(g.tee,O.tee[h])||bs.some(k=>close(g.tee,k))))g.tee=n.tee.slice()}
+  if(c.par[17]===3)c.par[17]=b.par[17];
+  c.elev=c.elev||{};for(const [k,e] of Object.entries(b.elev))if(!c.elev[k]||!c.elev[k].profile)c.elev[k]=JSON.parse(JSON.stringify(e));
+  c.rev=b.rev}}
 for(const c of Object.values(COURSES)){c.gps=c.gps||{};c.notes=c.notes||{};c.ft=c.ft||c.par.map(()=>0);c.pos=c.pos||{};c.lastPos=c.lastPos||{};c.teeElev=c.teeElev||{}}
 const saveCourses=()=>ls.set("cg-courses",COURSES);
 const courseLabel=c=>`${c.name} (${c.par.length})`;

@@ -1,7 +1,7 @@
 // Ghost challenge: phone A plays and sends a challenge, phone B opens it and plays against the ghost.
 import {chromium} from 'playwright-core';
 import {CHROME} from './env.mjs';
-import {tabAware} from './tabs.mjs';
+import {tabAware,oldStadium} from './tabs.mjs';
 import fs from 'fs';
 const URL=process.argv[2];
 const b=await chromium.launch({executablePath:CHROME,args:['--no-sandbox']});
@@ -10,6 +10,7 @@ const errs=[];
 async function phone(seen=true){
   const ctx=await b.newContext({viewport:{width:390,height:800},deviceScaleFactor:2,isMobile:true,hasTouch:true,serviceWorkers:'block',geolocation:{latitude:39.1955018,longitude:-119.6839134,accuracy:5},permissions:['geolocation'],timezoneId:'America/Los_Angeles'});
   await ctx.route(u=>!/^http:\/\/localhost/.test(u.href),r=>r.abort());
+  await oldStadium(ctx); // Stadium as it was up to version 38: holes 1 and 2 still have spots to mark
   const p=tabAware(await ctx.newPage());p.on('pageerror',e=>errs.push(e.message+' | '+(e.stack||'').split('\n').slice(1,3).join(' | ')));
   p.on('console',m=>{if(m.type()==='error'&&!/404|ERR_FAILED|ERR_TUNNEL/.test(m.text()))errs.push('CONSOLE '+m.text())});
   await p.addInitScript(seen=>{window.__shared=[];navigator.share=async d=>{window.__shared.push(d)};if(seen)localStorage.setItem('cg-seen-info','true')},seen);

@@ -1,4 +1,27 @@
 {
- "updated": "2026-12-16",
- "courses": []
+ "updated": "2026-12-20",
+ "courses": [
+  {
+   "id": 1,
+   "name": "James Lee",
+   "place": "Indian Hills, NV",
+   "holes": 18,
+   "par": 54,
+   "lat": 39.08938,
+   "lon": -119.78595,
+   "v": 1,
+   "updated": "2026-12-20"
+  },
+  {
+   "id": 2,
+   "name": "The Maze at Washoe Lake",
+   "place": "Washoe Valley, NV",
+   "holes": 18,
+   "par": 58,
+   "lat": 39.24316,
+   "lon": -119.76748,
+   "v": 1,
+   "updated": "2026-12-20"
+  }
+ ]
 }
