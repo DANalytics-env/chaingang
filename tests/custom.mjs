@@ -47,7 +47,7 @@ async function phone(opt={},at=TEE(1)){
   await ctx.route(u=>u.hostname==='api.open-meteo.com'&&u.pathname==='/v1/forecast',r=>{wxAsked.push(r.request().url());r.fulfill({contentType:'application/json',headers:{'access-control-allow-origin':'*'},body:JSON.stringify({current:{temperature_2m:54.6,wind_speed_10m:12.2,wind_direction_10m:45,wind_gusts_10m:24}})})});
   const p=await ctx.newPage();p.on('pageerror',e=>errs.push(e.message+' | '+(e.stack||'').split('\n').slice(1,3).join(' | ')));
   p.on('console',m=>{if(m.type()==='error'&&!/404|ERR_FAILED|ERR_TUNNEL|Failed to load resource/.test(m.text()))errs.push('CONSOLE '+m.text())});
-  await p.addInitScript(`window.__said=[];Object.defineProperty(window,'speechSynthesis',{value:{cancel(){},speak(u){window.__said.push(u.text)}}});
+  await p.addInitScript(`window.__said=[];Object.defineProperty(window,'speechSynthesis',{value:{cancel(){},speak(u){window.__said.push(u.text);setTimeout(()=>u.onend&&u.onend(),30)}}});
     window.SpeechRecognition=window.webkitSpeechRecognition=class{start(){window.__sr=this;window.__srN=(window.__srN||0)+1}abort(){window.__srOff=1}stop(){}};
     if(!localStorage.getItem('cg-seen-info')){(${seed.toString()})();${opt.fresh?'':`localStorage.setItem('cg-caddyopt',${JSON.stringify(JSON.stringify({...STATS,...(opt.opts||{})}))});`}}`);
   p.setDefaultTimeout(6000);await p.goto(URL);await p.waitForTimeout(700);

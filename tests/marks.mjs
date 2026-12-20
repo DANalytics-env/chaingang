@@ -21,7 +21,7 @@ async function phone(opt={},at=TEE(1)){
   await ctx.route(u=>!/^http:\/\/localhost/.test(u.href),r=>r.abort());
   const p=await ctx.newPage();p.on('pageerror',e=>errs.push(e.message+' | '+(e.stack||'').split('\n').slice(1,3).join(' | ')));
   p.on('console',m=>{if(m.type()==='error'&&!/404|ERR_FAILED|ERR_TUNNEL|Failed to load resource/.test(m.text()))errs.push('CONSOLE '+m.text())});
-  await p.addInitScript(`window.__said=[];Object.defineProperty(window,'speechSynthesis',{value:{cancel(){},speak(u){window.__said.push(u.text)}}});if(!localStorage.getItem('cg-seen-info')&&${opt.seed!==false}){(${seed.toString()})(${JSON.stringify(opt)})}`);
+  await p.addInitScript(`window.__said=[];Object.defineProperty(window,'speechSynthesis',{value:{cancel(){},speak(u){window.__said.push(u.text);setTimeout(()=>u.onend&&u.onend(),30)}}});if(!localStorage.getItem('cg-seen-info')&&${opt.seed!==false}){(${seed.toString()})(${JSON.stringify(opt)})}`);
   p.setDefaultTimeout(6000);await p.goto(opt.url||URL);await p.waitForTimeout(700);
   await p.evaluate(()=>document.querySelectorAll('dialog[open]').forEach(d=>d.close()));
   const seen=s=>p.evaluate(s=>{const e=document.querySelector(s);return !!(e&&!e.hidden&&e.getClientRects().length)},s),text=s=>p.evaluate(s=>{const e=document.querySelector(s);return e?e.textContent:''},s),wait=ms=>p.waitForTimeout(ms);
@@ -78,7 +78,7 @@ await A.go(TEE(1));await A.tap('#pmore');
 ok(/Caddy talk/.test(await A.text('[data-opt="voice"]'))&&/next tee/.test(await A.text('[data-opt="voice"]')),'More has a "Caddy talk" switch that explains what it says');
 await A.tap('[data-opt="voice"]');await A.tap('#pmclose');
 S=await A.said();
-ok(S.length===2&&/^Hole 1/.test(S[1]),'switching it on describes the hole you are on');
+ok(S.length===2&&/^Caddy talk is on\. Hole 1/.test(S[1]),'switching it on says "Caddy talk is on." and describes the hole you are on');
 
 console.log('WHICH WAY TO THE NEXT TEE');
 await A.go([BASKET(1)[0],BASKET(1)[1]]); // standing at the basket, putting out

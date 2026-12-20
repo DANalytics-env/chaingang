@@ -753,3 +753,80 @@ dialog .undobar{bottom:calc(16px + env(safe-area-inset-bottom,0px))}
 .custsets button[aria-pressed="true"]{border-color:var(--good);background:color-mix(in srgb,var(--good) 12%,var(--card))}
 .custsets button[aria-pressed="true"] b::after{content:" ✓";color:var(--good)}
 .cdstart .note{margin-bottom:4px}
+.privcountok{display:flex;align-items:center;gap:8px;min-height:44px;margin-top:6px;font-weight:600}.privcountok input{width:22px;height:22px}
+
+/* v37: the four numbers on a disc */
+.flstage{position:sticky;top:-1px;z-index:3;background:var(--card);padding:6px 0 4px;border-bottom:1px solid var(--line)}
+.flnums{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:6px}
+.flnums span{display:grid;justify-items:center;background:var(--navy);color:rgba(255,255,255,.75);border-radius:12px;padding:5px 2px 4px;font-size:10.5px;text-transform:uppercase;letter-spacing:.4px}
+.flnums b{font:800 24px/1.1 Montserrat,system-ui,sans-serif;color:#fff}
+.flname{text-align:center;font:800 14px Montserrat,system-ui,sans-serif;color:var(--jun);margin:-2px 0 4px}.flname[hidden]{display:none}
+#flsk svg{display:block;width:100%;height:auto;max-height:34dvh}
+.flread{margin:6px 2px 2px;font-size:15px;line-height:1.35}
+.flread b{display:inline-block;font:800 12.5px Montserrat,system-ui,sans-serif;text-transform:uppercase;letter-spacing:.4px;padding:2px 9px;border-radius:10px;margin-right:4px;border:2px solid var(--jun);color:var(--jun)}
+.flsliders{display:grid;gap:4px;margin-top:10px}
+.flsl{display:grid;grid-template-columns:minmax(0,1fr);gap:0}
+.flsl span{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}.flsl b{font:800 15px Montserrat,system-ui,sans-serif;color:var(--jun)}.flsl em{font-style:normal;font-weight:800;font-size:16px;min-width:2.2em}.flsl small{color:var(--mute);font-size:13px}
+.flsl input[type=range]{width:100%;min-height:40px;padding:0;border:0;background:none;accent-color:var(--blue)}
+.flhandl{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px;margin:6px 0}.flhandl select{flex:1;min-width:0}
+.flmore{margin:8px 0 0;padding-left:20px;font-size:14px;line-height:1.4;color:var(--ink)}.flmore li{margin:3px 0}
+.flchips{display:flex;flex-wrap:wrap;gap:8px}
+.flchips button{display:grid;justify-items:start;text-align:left;min-height:48px;padding:6px 12px;border-radius:14px;border:2px solid var(--line);background:var(--card);font-weight:700;font-size:14px}
+.flchips button small{color:var(--mute);font-size:12.5px;font-weight:600}
+.flchips button[aria-pressed=true]{border-color:var(--good);background:color-mix(in srgb,var(--good) 12%,var(--card))}
+.flh2{margin:22px 0 4px;font:800 19px Montserrat,system-ui,sans-serif}
+.flcard{border:1px solid var(--line);border-radius:14px;padding:10px 14px 12px;margin:10px 0;background:var(--card)}
+.flcard h3{margin:2px 0 4px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}.flcard h3 small{font:600 13px system-ui,sans-serif;color:var(--mute)}
+.flbadge{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--navy);color:#fff;font-size:14px;flex:none}
+.flcard p{margin:6px 0;font-size:14.5px;line-height:1.45}.flcard .flhead{font-weight:700;font-size:15.5px}
+.fllist{margin:6px 0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 12px;font-size:14px}.fllist.wide{grid-template-columns:minmax(0,1fr);gap:8px;line-height:1.4}
+.fltip{background:color-mix(in srgb,var(--blue) 9%,var(--card));border-radius:10px;padding:7px 10px}
+.flsee{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.flsee button{min-height:40px;font-size:13.5px;padding:0 14px;border-radius:20px}
+.dcard button.dcwhy{background:none;border:0;color:#fff;text-decoration:underline;font-size:13px;min-height:40px;padding:0 2px;margin-top:2px;opacity:.9;box-shadow:none}
+button.linkb{background:none;border:0;box-shadow:none;color:var(--blue);text-decoration:underline;font:inherit;font-weight:700;min-height:40px;padding:0 2px}
+.flrow{margin:8px 0 2px;gap:8px;align-items:center}.fllab{font-weight:700;font-size:14px}.flrow .seg button{min-height:40px;padding:0 13px;font-size:13.5px}
+#flpin{min-height:40px;font-size:13.5px;padding:0 12px}#flpin[hidden]{display:none}
+.flpinned{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;color:var(--mute)}.flpinned:empty{display:none}
+.flpinned i{display:inline-block;width:22px;border-top:3px dotted currentColor;vertical-align:middle;margin-right:6px}.flpinned button{min-height:36px;min-width:36px;padding:0;border-radius:50%}
+
+/* v37: bag map and what to buy next */
+.bmgrid{display:grid;gap:6px;margin:8px 0 6px}
+.bmhead,.bmrow{display:grid;grid-template-columns:62px repeat(3,minmax(0,1fr));gap:6px;align-items:stretch}
+.bmhead span{display:grid;justify-items:center;text-align:center;line-height:1.2}.bmhead b{font:800 12.5px Montserrat,system-ui,sans-serif;color:var(--jun)}.bmhead small,.bmrh small{color:var(--mute);font-size:11px}
+.bmrh{display:grid;align-content:center;line-height:1.2}.bmrh b{font:800 12.5px Montserrat,system-ui,sans-serif;color:var(--jun)}
+.bmcell{display:flex;flex-direction:column;gap:5px;justify-content:center;min-height:62px;padding:5px;border-radius:12px;background:color-mix(in srgb,var(--good) 10%,var(--card));border:1px solid color-mix(in srgb,var(--good) 30%,var(--line))}
+.bmcell.none{background:var(--card);border:1px solid var(--line);align-items:center;color:var(--mute)}
+.bmcell.gap{border:2px dashed #fa6e00;background:color-mix(in srgb,#fa6e00 7%,var(--card))}
+.bmdisc{display:flex;flex-direction:column;align-items:center;gap:3px;min-height:40px;padding:5px 2px 4px;border-radius:10px;border:1px solid var(--line);background:var(--card);font-size:12px;font-weight:700;text-align:center;line-height:1.15;min-width:0;max-width:100%}
+.bmdisc span{max-width:100%;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.bmdisc i{flex:none;width:14px;height:14px;border-radius:50%;border:1.5px solid rgba(0,0,0,.25)}
+.bmrh small{white-space:nowrap}
+.bmgap{min-height:44px;width:100%;padding:0 4px;border:0;background:none;box-shadow:none;color:#b34e00;font-weight:800;font-size:13px}
+@media (prefers-color-scheme:dark){.bmgap{color:#ff9a4d}}
+.bmloose{font-size:14px;background:color-mix(in srgb,var(--blue) 9%,var(--card));border-radius:12px;padding:8px 12px}.bmloose button{min-height:38px;font-size:13.5px;margin-left:4px}
+.bmidea{border:1px solid var(--line);border-radius:14px;padding:10px 14px;margin:10px 0;background:var(--card);transition:box-shadow .3s}
+.bmidea.hit{box-shadow:0 0 0 3px #fa6e00}
+.bmidea h4{margin:0 0 4px;font:800 16px Montserrat,system-ui,sans-serif;color:var(--jun)}.bmidea p{margin:6px 0;font-size:14.5px;line-height:1.45}
+.bmlook b{font-size:17px;white-space:nowrap}.bmshelf{background:color-mix(in srgb,var(--good) 12%,var(--card));border-radius:10px;padding:7px 10px}.bmshelf button{min-height:38px;font-size:13.5px}
+.bmex{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline}.bmex small{color:var(--mute);white-space:nowrap}
+
+/* v38: Caddy talk waiting line, basket spots sheet, track one player's throws, disc order */
+.play .ptalk{font-size:13px;line-height:1.3;color:var(--blue);border-left:3px solid var(--blue);padding-left:8px}
+.play .ptalk small{color:var(--mute);margin-left:4px}
+.pbig .pinb.add{background:transparent;color:inherit;border:1px dashed currentColor;opacity:.85}
+.pprow{display:grid;grid-template-columns:52px 1fr 1fr auto auto;gap:8px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.pprow label{font-size:11px;color:var(--mute);display:grid;gap:2px}.pprow input,.pprow select{min-height:40px;width:100%;font-size:16px}
+.pprow small{font-size:11.5px;color:var(--mute)}
+.pprow .ppl{min-height:48px;font:800 22px Montserrat,sans-serif;border-radius:12px;padding:0}
+.pprow .ppl[aria-pressed=true]{background:var(--blue);color:#fff}
+.pprow .ppx{min-height:40px;width:40px;padding:0}
+.ppadd{width:100%;min-height:46px;margin-top:8px}
+.ptrk{margin-bottom:6px}.ptrkb{min-height:34px;font-size:13px;padding:0 10px;border-radius:17px}.ptrkb small{opacity:.7;text-decoration:underline;margin-left:4px}
+.ptrkrow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px;padding:8px;border:1px solid var(--line);border-radius:12px}
+.ptrkrow>span{flex:1 0 100%;font-weight:700;font-size:13.5px}.ptrkrow>small{flex:1 0 100%;color:var(--mute);font-size:12px}
+.ptrkrow button{min-height:42px;padding:0 12px;border-left:4px solid var(--pc,var(--line))}
+.ptrkrow button[aria-pressed=true]{background:var(--blue);color:#fff}
+.pwho[aria-disabled=true]{cursor:default}
+.dord{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 0 10px}.dord>span{flex:1 0 100%;font-size:13px;font-weight:700}
+.dord>small{flex:1 0 100%;font-size:12px;color:var(--mute)}.dord button{min-height:38px;padding:0 12px}.dord button[aria-pressed=true]{background:var(--blue);color:#fff}
+.drow .dmv{grid-column:1/-1;display:flex;gap:6px}.drow .dmv button{min-height:34px;width:48px;padding:0}

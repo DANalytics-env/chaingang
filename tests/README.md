@@ -31,6 +31,10 @@ Run them yourself (needs Node 20.11 or newer and Google Chrome):
 | guide | The Course guide: the course from above on an aerial photo, the yardage book, photos kept for offline, the poster and its scan code |
 | library | The course library kept as files on the site: find a course by name, town or distance, add it, update it, no signal, and Share with everyone |
 | photos | Aerial photos when the photo service is slow or hiccups: the poster and the share picture wait for their photo, a mapped course's photos are saved ahead of time |
+| counts | Anonymous usage counts (GoatCounter): only an event name is sent, counts wait for signal, the Privacy off switch, Global Privacy Control, nothing sent while the site code is empty |
+| flight | The four numbers on a disc: the explainer, the sketch that bends as speed, glide, turn and fade change, one fixed throw, pin to compare two discs, left-handed and forehand mirrored |
+| bagmap | Bag map and "What should I buy next?": discs placed by speed and stability, the gaps that matter for this player's throw, ideas from the gaps, the player's own distances and the shelf, no shop links |
+| v38 | Fixes from the first real round: Caddy talk speaks on the walk up (and shows it is waiting), even when a tee spot is off; basket spots A/B/C on any hole from the Play screen; track throws for one player only; disc buttons in most-used order or your own |
 | offline | The service worker: opens with no signal, updates cleanly |
 
 The one package used (`playwright-core`) only drives Chrome for these tests. It is not part of the app and never reaches a player's phone.

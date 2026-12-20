@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="app.css?v=35">
+<link rel="stylesheet" href="app.css?v=38">
 </head>
 <body>
 <header>
@@ -143,7 +143,7 @@
     <label class="chk"><input type="checkbox" id="cdaer"> Aerial photos under the maps (for a course you map, downloaded once from the US Geological Survey and kept on this phone)</label>
   </div>
   <p class="note">The first time you open the app each day, an empty card starts on your home course. The name at the top of this page is whose throws the Caddy shows. Everything here stays on this phone.</p>
-  <div class="row" style="margin-top:12px"><button id="cdprac">🎯 Putting practice</button><button id="cdfield">🥏 Field practice</button><button id="cddata">📊 My data as tables</button><button id="cdbk">💾 Backup</button><button id="cdshare">🥏 Share the app</button></div>
+  <div class="row" style="margin-top:12px"><button id="cdprac">🎯 Putting practice</button><button id="cdfield">🥏 Field practice</button><button id="cdbagmap">🗺 Bag map and what to buy</button><button id="cdflight">🔢 Flight numbers</button><button id="cddata">📊 My data as tables</button><button id="cdbk">💾 Backup</button><button id="cdshare">🥏 Share the app</button></div>
 </section>
 </main>
 
@@ -239,6 +239,8 @@
       <p>Tap <b>🎒 My discs</b> under the map (or <b>My bag</b> in History) to build your bag.</p>
       <ul>
         <li><b>Add a disc</b> by name, then open <b>Edit</b> to set its type (putter, midrange, fairway or driver), brand, weight and flight numbers. Untick <b>bag</b> for discs you own but aren't carrying today; they move to the shelf.</li>
+        <li><b>🔢 Flight numbers:</b> the four numbers on a disc are speed, glide, turn and fade. The guide explains each one in plain words, with a sketch that bends as you change them, a "your throw" setting that stays fixed, and a pin to compare two discs. <button type="button" class="linkb" data-openflight>Open the flight numbers guide</button></li>
+        <li><b>🗺 Bag map:</b> every disc you carry, placed by its four numbers: faster discs higher, discs that turn on the left, discs that fade on the right. Empty spots that matter are marked as gaps, and <b>What should I buy next?</b> turns them into the numbers to look for, with a few example discs. It also checks your shelf first, and it uses how far you really throw. <button type="button" class="linkb" data-openbagmap>Open the bag map</button></li>
         <li><b>📷 Photo:</b> snap the top of the disc and the app crops it to a circle. No photo? Pick a color and you get a drawn disc with its flight numbers.</li>
         <li><b>Tap any disc</b> for its card: throws, average, longest, spread (±, how consistent it is), where it finishes left or right, and how close it leaves you. Tap a number at the top to change flight numbers or weight.</li>
         <li><b>Flight chart:</b> the dashed line is what the flight numbers promise for a right-hand backhand. The dots are where your throws really landed, and the oval shows your spread.</li>
@@ -295,7 +297,7 @@
       <p><button type="button" class="primary" data-openideas>💡 Send an idea</button></p>
     </details>
     <details><summary>🔒 Privacy</summary>
-      <p>Everything stays on your phone: scores, courses, photos and notes. Your location is only used while you tap a GPS button. When you mark a tee or basket, the app sends just those map points (no name, no scores, nothing else) to a free public elevation service, the US Geological Survey or Open-Meteo, to get the hill profile. That happens once per hole and is saved with the course. Two extras are off until you switch them on in Customize your Caddy: <b>live weather</b> sends your location, rounded to about half a mile, to Open-Meteo to get the wind and temperature, and <b>voice commands</b> use your phone's speech service while the Play screen is open (in Chrome, your voice is turned into words on Google's servers). For a course you map yourself, and in the Course guide of any course, the app also downloads aerial photo squares of that area from the US Geological Survey to draw under the map, the guide, the poster and the round recap. For a course you mapped they are saved ahead of time when you pick it (about 1 MB a course, once). Only the corners of each map square are sent (no name, no scores), the pictures are kept on your phone, and the switch is on the Caddy page. There's no account, no analytics and no ads. If you send an idea, only what you type in that form is sent, by email, to the developer. If you choose <b>Share with everyone</b> on a course you mapped, only that course is sent (its name, pars, distances, tee and basket spots and, if you leave the box ticked, your hole notes), and you see the full list before you send. No photos, rounds, scores, player names or discs, and nothing about you is stored with it. If you connect Google Drive, your backup and stats sheet go to <b>your own</b> Google Drive and nowhere else. The app can only see the files it made there, and the developer never sees them.</p>
+      <p>Everything stays on your phone: scores, courses, photos and notes. Your location is only used while you tap a GPS button. When you mark a tee or basket, the app sends just those map points (no name, no scores, nothing else) to a free public elevation service, the US Geological Survey or Open-Meteo, to get the hill profile. That happens once per hole and is saved with the course. Two extras are off until you switch them on in Customize your Caddy: <b>live weather</b> sends your location, rounded to about half a mile, to Open-Meteo to get the wind and temperature, and <b>voice commands</b> use your phone's speech service while the Play screen is open (in Chrome, your voice is turned into words on Google's servers). For a course you map yourself, and in the Course guide of any course, the app also downloads aerial photo squares of that area from the US Geological Survey to draw under the map, the guide, the poster and the round recap. For a course you mapped they are saved ahead of time when you pick it (about 1 MB a course, once). Only the corners of each map square are sent (no name, no scores), the pictures are kept on your phone, and the switch is on the Caddy page. There's no account and no ads.<span id="privnone"> No analytics either.</span><span id="privcount" hidden> We count anonymous app events like "round saved" so we know how many people use Chain Gang. No names, scores or locations: just the event's name, sent to GoatCounter (no cookies) when your phone has signal. <label class="privcountok"><input type="checkbox" id="countok" checked> Help count Chain Gang players</label></span> If you send an idea, only what you type in that form is sent, by email, to the developer. If you choose <b>Share with everyone</b> on a course you mapped, only that course is sent (its name, pars, distances, tee and basket spots and, if you leave the box ticked, your hole notes), and you see the full list before you send. No photos, rounds, scores, player names or discs, and nothing about you is stored with it. If you connect Google Drive, your backup and stats sheet go to <b>your own</b> Google Drive and nowhere else. The app can only see the files it made there, and the developer never sees them.</p>
     </details>
 
     <div class="row" style="margin-top:14px"><button class="primary" value="close">Let's play</button></div>
@@ -304,9 +306,9 @@
 <dialog id="discd" aria-labelledby="disch">
   <form method="dialog">
     <div class="row" style="justify-content:space-between"><h2 id="disch" style="margin:0">🎒 My discs</h2><span class="seg" id="dtabs"><button type="button" data-dt="bag" aria-pressed="true">Bag</button><button type="button" data-dt="edit" aria-pressed="false">Edit</button></span></div>
-    <div id="dbagv"><div class="bagview" id="bagview"></div><p class="note" id="bagnote"></p></div>
+    <div id="dbagv"><div class="bagview" id="bagview"></div><p class="note" id="bagnote"></p><div class="row"><button type="button" id="dbagmap">🗺 Bag map and what to buy next</button></div></div>
     <div id="deditv" hidden>
-      <p class="note" style="margin-top:6px">Your disc library stays on this phone and goes in your backups. Untick "bag" for discs you own but aren't carrying. Flight numbers are optional: speed, glide, turn, fade, as printed on the disc. Tap 📷 to photograph a disc.</p>
+      <p class="note" style="margin-top:6px">Your disc library stays on this phone and goes in your backups. Untick "bag" for discs you own but aren't carrying. Flight numbers are optional: speed, glide, turn, fade, as printed on the disc. Tap 📷 to photograph a disc. <button type="button" id="dwhy" class="linkb">What do the four numbers mean?</button></p>
       <div class="dlist" id="dlist"></div>
     </div>
     <div class="row" style="margin-top:10px"><input id="dnew" maxlength="24" placeholder="Add a disc, e.g. Buzzz" aria-label="New disc name" style="flex:1"><button type="button" id="dadd">Add disc</button></div>
@@ -317,10 +319,24 @@
 <dialog id="dcard" aria-labelledby="dcardh" class="dcard">
   <form method="dialog">
     <div class="dcbrand"><span>Chain</span> <span>Gang</span><small>Disc stats</small></div>
-    <div class="dchead"><div class="dcimg" id="dcimg"></div><div><h2 id="dcardh"></h2><div id="dcmeta" class="dcmeta"></div><div id="dcfl" class="dcfl"></div></div></div>
+    <div class="dchead"><div class="dcimg" id="dcimg"></div><div><h2 id="dcardh"></h2><div id="dcmeta" class="dcmeta"></div><div id="dcfl" class="dcfl"></div><button type="button" id="dcwhy" class="dcwhy">What do these numbers mean?</button></div></div>
     <div class="tst" id="dcstats"></div>
     <div class="fchart" id="dcchart"></div>
     <div class="row" style="margin-top:10px"><button type="button" class="primary" id="dcshare">Share card</button><button type="button" id="dcphoto">📷 Photo</button><button type="button" id="dcedit">Edit</button><span class="sp"></span><button value="close">Close</button></div>
+  </form>
+</dialog>
+<dialog id="bagmapd" class="fieldd" aria-labelledby="bagmaph">
+  <form method="dialog">
+    <div class="fdtop"><h2 id="bagmaph">🗺 Bag map</h2><button value="close" class="fdx" aria-label="Close">✕</button></div>
+    <div id="bagmapbody"></div>
+    <div class="row cact"><button class="primary" value="close">Done</button></div>
+  </form>
+</dialog>
+<dialog id="flightd" class="fieldd" aria-labelledby="flighth">
+  <form method="dialog">
+    <div class="fdtop"><h2 id="flighth">🥏 The four numbers on a disc</h2><button value="close" class="fdx" aria-label="Close">✕</button></div>
+    <div id="flightbody"></div>
+    <div class="row cact"><button class="primary" value="close">Done</button></div>
   </form>
 </dialog>
 <dialog id="datad" class="datad" aria-labelledby="datah">
@@ -442,6 +458,7 @@
     <div class="pnote" id="pintro" hidden></div>
     <div class="pghost" id="pghost" hidden></div>
     <div class="pnote" id="pnote" hidden></div>
+    <div class="ptalk" id="ptalk" role="status" hidden></div>
     <!-- 3. Everyone's score on this hole -->
     <div class="pplayers" id="pplayers"></div>
     <div class="gameline" id="pgame" hidden></div>
@@ -624,6 +641,14 @@
     <div class="row cact"><button value="cancel">Cancel</button></div>
   </form>
 </dialog>
+<dialog id="pposd" class="pposd" aria-labelledby="pposdh">
+  <form method="dialog">
+    <h2 id="pposdh">Basket spots</h2>
+    <p class="note" id="pposdsub" style="margin-top:0"></p>
+    <div id="pposbody"></div>
+    <div class="row cact"><button type="button" class="primary" id="pposdone">Done</button></div>
+  </form>
+</dialog>
 <dialog id="fieldd" class="fieldd" aria-labelledby="fieldh">
   <form method="dialog">
     <div class="fdtop"><h2 id="fieldh">🥏 Field practice</h2><button type="button" class="fdq" data-fd="help" aria-label="How field practice works">?</button><button value="close" class="fdx" aria-label="Close field practice">✕</button></div>
@@ -666,6 +691,6 @@
 </footer>
 
 <!-- The number after ?v= must match VERSION in sw.js. It makes phones fetch the new script and style together with the new page. -->
-<script src="app.js?v=35"></script>
+<script src="app.js?v=38"></script>
 </body>
 </html>

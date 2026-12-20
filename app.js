@@ -19,6 +19,9 @@ const libURL=id=>LIBRARY_API?LIBRARY_API+"/courses?id="+id:LIBRARY_FILE.replace(
 // GOOGLE DRIVE BACKUP: paste your Google "OAuth client ID" here (it ends in .apps.googleusercontent.com).
 // It is not a password and is safe in public code. While it's empty, the app never talks to Google.
 const GOOGLE_CLIENT_ID="";
+// USAGE COUNTS (GoatCounter): paste your GoatCounter site code here, the "yourcode" part of yourcode.goatcounter.com.
+// While it's empty, the app counts nothing and never contacts GoatCounter.
+const COUNT_CODE="danalytics";
 // Built-in courses. Everything here is just the starting point: once the app runs, courses live in
 // browser storage ("cg-courses") so you can edit them, add tee/basket spots, notes and photos.
 // Tee and basket spots for Stadium come from GPS-tagged photos (data/photo_points.csv). [lat, lon, elevation ft from the phone]
@@ -69,6 +72,38 @@ const fmt=r=>{r=Math.round(r*10)/10;return r===0?"E":(r>0?"+"+r:String(r))};
 const cls=r=>r<0?"under":r>0?"over":"";
 const sum=a=>a.reduce((x,y)=>x+y,0);
 const ls={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
+// ---------- Usage counts: how many people use Chain Gang, without knowing who ----------
+// A count is one tiny web request to GoatCounter that carries a name like "round-saved" and nothing else from the app:
+// no player names, scores, courses, places or ids. GoatCounter sees only what every website sees (the phone's internet
+// address and browser type), keeps no cookie, and turns that into "about how many phones" without storing who.
+// Opening the app is counted like a page visit ("/app", or "/installed" from the home screen icon) so GoatCounter can show
+// where new players came from (Facebook, a text...). Everything else is an "event".
+// Out on the course there is often no signal: a count made then waits here (just the names, at most 40) and goes once the
+// phone is back online. A player can switch counting off under Privacy, and phones that ask websites not to track
+// (Global Privacy Control) are never counted.
+const COUNT_MAX=40;
+const countOn=()=>!!COUNT_CODE&&ls.get("cg-count",true)!==false&&!navigator.globalPrivacyControl&&/^https?:$/.test(location.protocol);
+function countQueue(item){const Q=ls.get("cg-countq",[]);if(Q.length<COUNT_MAX){Q.push(item);ls.set("cg-countq",Q)}}
+function countSend(item){ // item = [name, is it an event, how many tries so far]
+  const [name,ev,tries=0]=item,q=new URLSearchParams({p:name});
+  if(ev){q.set("e","true");q.set("t",name)}
+  // where a first visit came from: only the other site's address (like facebook.com), never a full link
+  else if(!tries&&document.referrer){try{const r=new URL(document.referrer);if(r.origin!==location.origin)q.set("r",r.origin)}catch{}}
+  if(navigator.webdriver)q.set("b","153"); // a robot browser (like our tests): GoatCounter files it as a bot and leaves it out
+  q.set("rnd",Math.random().toString(36).slice(2,8)); // so no phone or proxy answers from an old copy
+  const img=new Image();img.referrerPolicy="no-referrer";
+  // a weak bar of signal can say "online" and still fail: keep it for later, but give up after 3 tries (an ad blocker, say)
+  img.onerror=()=>{if(tries<2&&countOn())countQueue([name,ev,tries+1])};
+  img.src=`https://${COUNT_CODE}.goatcounter.com/count?${q}`;
+}
+function count(name,ev=true){if(!countOn())return;if(navigator.onLine)countSend([name,ev]);else countQueue([name,ev])}
+function countFlush(){
+  const Q=ls.get("cg-countq",[]);if(!Q.length)return;
+  if(!countOn()){ls.set("cg-countq",[]);return}
+  if(!navigator.onLine)return;
+  ls.set("cg-countq",[]);Q.forEach((it,i)=>setTimeout(()=>countSend(it),i*250));
+}
+addEventListener("online",countFlush);
 // Courses: start from the built-ins, then layer on whatever is saved on this phone
 let COURSES=ls.get("cg-courses",null)||{};
 for(const [k,c] of Object.entries(BUILTIN))if(!COURSES[k])COURSES[k]=JSON.parse(JSON.stringify(c));
@@ -641,7 +676,7 @@ $("save").onclick=()=>{
   const before=new Set(milestones(rounds).map(m=>m.key));
   if(draft.ghost&&draft.ghost.course===draft.course)r.ghost={...(draft.ghost.sk?{sk:draft.ghost.sk}:{}),n:draft.ghost.n,sc:draft.ghost.sc,par:draft.ghost.par,d:draft.ghost.d,id:draft.ghost.id};
   if(rounds.some(x=>x.id===r.id))r.id="r"+Date.now(); // saved this card before: keep both
-  rounds.push(r);persist(r);
+  rounds.push(r);persist(r);count("round-saved");
   const fresh=milestones(rounds).filter(m=>!before.has(m.key)&&m.id===r.id);
   const line=r.players.map(p=>`${p.name} ${sum(p.scores)} (${fmt(relOf(r,p))})`).join(", ");
   $("msg").textContent=`Saved: ${line}.`+(fresh.length?" 🏅 "+fresh.map(m=>`${m.name}: ${m.text}`).join(" · "):"");
@@ -1099,10 +1134,25 @@ function discs(){let L=ls.get("cg-discs",null);
 const saveDiscs=L=>{ls.set("cg-discs",L);caddySoon()};
 const discBy=name=>discs().find(d=>d.name===name)||null;
 const bag=()=>discs().filter(d=>d.bag).map(d=>d.name);
+// The disc buttons on the Play screen and the card: most used first (this player's throws in saved rounds, so the order
+// never shifts under your thumb during a round), or the order you set with ▲ ▼ in My discs. ls cg-discorder = "used" | "mine"
+const discOrder=()=>ls.get("cg-discorder","used")==="mine"?"mine":"used";
+let useCount=null;
+function bagOrder(pn){const B=bag();if(discOrder()==="mine")return B;
+  if(!useCount||useCount.r!==rounds||useCount.n!==rounds.length){const m={};for(const t of allThrows())if(t.disc&&t.kind!=="field"){const k=t.p+"|"+t.disc;m[k]=(m[k]||0)+1}useCount={r:rounds,n:rounds.length,m}}
+  const c=x=>useCount.m[pn+"|"+x]||0;return B.map((x,i)=>[x,i]).sort((a,b)=>c(b[0])-c(a[0])||a[1]-b[1]).map(a=>a[0])}
 // each player picks their own disc: draft.discs = {name: disc}
 const curDisc=()=>(draft.discs||{})[draft.players[thrower()].name]||null;
 function setDisc(v){draft.discs=draft.discs||{};draft.discs[draft.players[thrower()].name]=v||null}
-function thrower(){const n=draft.players.length;return Math.min(draft.thrower||0,n-1)}
+// "Track throws for": one player only (ls cg-track = their name), or everyone (""). Never picked = null.
+// Scores still work for every player with − and +; only Mark throw, putts, penalties and the disc picker follow this.
+const trackPick=()=>ls.get("cg-track",null);
+function tracked(){const n=trackPick();return n&&draft.players.length>1?draft.players.findIndex(p=>p.name===n):-1}
+function thrower(){const n=draft.players.length,t=tracked();return t>=0?t:Math.min(draft.thrower||0,n-1)}
+let trkOpen=false;
+function trackRow(){const n=draft.players.length;if(n<2)return "";const t=tracked(),open=trkOpen||trackPick()===null;
+  return `<div class="ptrk"><button type="button" class="ptrkb" data-trk aria-expanded="${open}">${t>=0?`🔒 Tracking throws for ${esc(draft.players[t].name)} only`:"👥 Tracking throws for everyone"} <small>change</small></button>`+
+    (open?`<div class="ptrkrow" role="group" aria-label="Track throws for"><span>Whose throws do you mark?</span>${draft.players.map((p,k)=>`<button type="button" data-trkset="${esc(p.name)}" aria-pressed="${t===k}" style="--pc:${PCOL[k]}">${esc(p.name)} only</button>`).join("")}<button type="button" data-trkset="" aria-pressed="${t<0&&trackPick()!==null}">Everyone</button><small>Scores still work for everyone with − and +. Remembered on this phone.</small></div>`:"")+`</div>`}
 const myThrows=(h,pn)=>draft.throws.filter(t=>t.h===h&&t.p===pn).sort((a,b)=>a.n-b.n);
 function lieOf(h,pn){ // where this player's disc is now on hole h
   const L=myThrows(h,pn);for(let k=L.length-1;k>=0;k--){if(L[k].made)return null;if(L[k].to)return L[k].to;if(L[k].from)return L[k].from}
@@ -1197,8 +1247,8 @@ function renderThrows(){
   const box=$("throwbox"),n=draft.players.length,j=thrower(),pl=draft.players[j],h=sel,X=hp(h),L=myThrows(h,pl.name);
   const lie=lieOf(h,pl.name),d=lie&&X.basket?feet(lie,X.basket):null,done=L.some(t=>t.made),c=circleOf(d),pen=penOf(pl.name,h);
   let html="";
-  if(n>1)html+=`<div class="who"><span>Throwing:</span>${draft.players.map((p,k)=>`<button data-thr="${k}" aria-pressed="${k===j}" style="--pc:${PCOL[k]}">${esc(p.name)}</button>`).join("")}</div>`;
-  const B=bag();
+  if(n>1)html+=tracked()>=0?trackRow():`<div class="who"><span>Throwing:</span>${draft.players.map((p,k)=>`<button data-thr="${k}" aria-pressed="${k===j}" style="--pc:${PCOL[k]}">${esc(p.name)}</button>`).join("")}</div>`+trackRow();
+  const B=bagOrder(pl.name);
   html+=`<div class="bag"><span>Disc:</span><button data-disc="" aria-pressed="${!curDisc()}">Any</button>${B.map(x=>`<button data-disc="${esc(x)}" aria-pressed="${curDisc()===x}"><span class="dmini">${discSVG(discBy(x)||{name:x,id:x},{small:true})}</span>${esc(x)}</button>`).join("")}<button data-mydiscs>${B.length?"🎒 My discs":"+ Add your discs"}</button></div>`;
   if(done)html+=`<div class="go"><span class="holed">✅ ${esc(pl.name)} holed out: <b>${pl.scores[h]}</b> (${relWord(pl.scores[h]-X.par)})</span><button class="undo" data-undo>Undo</button></div>`;
   else{
@@ -1216,7 +1266,11 @@ function renderThrows(){
 // Taps inside the throw box. The same handler runs on the card and on the play screen.
 function throwTap(e){
   const t=e.target;
-  const w=t.closest("[data-thr]");if(w){draft.thrower=+w.dataset.thr;aceArm=0;saveDraft();renderThrows();renderMap();return true}
+  const tk=t.closest("[data-trk]");if(tk){trkOpen=!(trkOpen||trackPick()===null);if(!trkOpen&&trackPick()===null)ls.set("cg-track","");renderThrows();return true}
+  const ts=t.closest("[data-trkset]");if(ts){const v=ts.dataset.trkset;ls.set("cg-track",v);trkOpen=false;aceArm=0;const k=draft.players.findIndex(p=>p.name===v);if(k>=0)draft.thrower=k;saveDraft();renderThrows();renderMap();
+    $("msg").textContent=v?`Mark throw is now for ${v} only. Everyone's scores still work with − and +.`:"Mark throw follows whoever you tap again.";return true}
+  const w=t.closest("[data-thr]");if(w){const tr=tracked();if(tr>=0&&+w.dataset.thr!==tr){$("msg").textContent=`Throws are only tracked for ${draft.players[tr].name}. Tap "change" to track someone else.`;return true}
+    draft.thrower=+w.dataset.thr;aceArm=0;saveDraft();renderThrows();renderMap();return true}
   const dk=t.closest("[data-disc]");if(dk){setDisc(dk.dataset.disc);saveDraft();renderThrows();return true}
   if(t.closest("[data-mydiscs]")){openDiscs();return true}
   if(t.closest("[data-undo]")){aceArm=0;undoThrow();return true}
@@ -1645,13 +1699,15 @@ $("dcshare").onclick=async()=>{const d=discs().find(x=>x.id===cardDisc);if(!d)re
 // ---------- My discs dialog ----------
 function drawDiscs(){
   const L=discs(),st=Object.fromEntries(discStats(throwsPlus()).map(r=>[r.name,r])),num=(k,d,lab,step)=>`<label>${lab}<input type="number" step="${step||1}" inputmode="decimal" data-dk="${k}" data-id="${d.id}" value="${d[k]??""}"></label>`;
-  $("dlist").innerHTML=L.length?L.map(d=>{const r=st[d.name];return `<div class="drow">
+  const mine=discOrder()==="mine";
+  $("dlist").innerHTML=(L.length>1?`<div class="dord" role="group" aria-label="Disc order on the Play screen"><span>Order of the disc buttons when you play:</span><button type="button" data-dord="used" aria-pressed="${!mine}">Most used first</button><button type="button" data-dord="mine" aria-pressed="${mine}">My order</button>${mine?"<small>Move a disc with ▲ ▼. The top one shows first.</small>":"<small>Counted from your throws in saved rounds. Pick My order to set it yourself.</small>"}</div>`:"")+
+    (L.length?L.map((d,k)=>{const r=st[d.name];return `<div class="drow">${mine&&L.length>1?`<div class="dmv"><button type="button" data-dmv="${d.id}:-1" aria-label="Move ${esc(d.name)} up"${k?"":" disabled"}>▲</button><button type="button" data-dmv="${d.id}:1" aria-label="Move ${esc(d.name)} down"${k<L.length-1?"":" disabled"}>▼</button></div>`:""}
     <input data-dk="name" data-id="${d.id}" value="${esc(d.name)}" maxlength="24" aria-label="Disc name">
     <select data-dk="type" data-id="${d.id}" aria-label="Disc type"><option value="">type…</option>${DTYPES.map(t=>`<option${d.type===t?" selected":""}>${t}</option>`).join("")}</select>
     <label class="chk" style="font-size:13px"><input type="checkbox" data-dk="bag" data-id="${d.id}"${d.bag?" checked":""}> bag</label>
     <div class="fl"><label class="br">Brand<input data-dk="brand" data-id="${d.id}" value="${esc(d.brand||"")}" maxlength="24"></label><label class="br">Plastic<input data-dk="plastic" data-id="${d.id}" value="${esc(d.plastic||"")}" maxlength="24" placeholder="Star, ESP…"></label>${num("weight",d,"Weight g")}${num("speed",d,"Speed",.5)}${num("glide",d,"Glide",.5)}${num("turn",d,"Turn",.5)}${num("fade",d,"Fade",.5)}</div>
     <div class="sw"><button type="button" data-dpic="${d.id}" style="width:auto;border-radius:13px;padding:0 8px;font-size:12px">📷 ${discPhotos[d.id]?"New photo":"Photo"}</button>${DCOLORS.map(c=>`<button type="button" data-dcol="${c}" data-id="${d.id}" style="background:${c}" aria-label="Color ${c}" aria-pressed="${discColor(d)===c}"></button>`).join("")}</div>
-    <div class="st"><span class="dmini">${discSVG(d,{small:true})}</span>${r&&r.flights?`${r.flights} throws · avg ${Math.round(r.avg)}′ · max ${r.max}′${r.sd!=null?` · ±${Math.round(r.sd)}′`:""}${r.side!=null?` · ${driftWord(r.side)}`:""}`:"No throws yet."} <button type="button" class="del" data-ddel="${d.id}">Remove</button></div></div>`}).join(""):`<div class="empty">No discs yet. Add the ones in your bag below.</div>`;
+    <div class="st"><span class="dmini">${discSVG(d,{small:true})}</span>${r&&r.flights?`${r.flights} throws · avg ${Math.round(r.avg)}′ · max ${r.max}′${r.sd!=null?` · ±${Math.round(r.sd)}′`:""}${r.side!=null?` · ${driftWord(r.side)}`:""}`:"No throws yet."} <button type="button" class="del" data-ddel="${d.id}">Remove</button></div></div>`}).join(""):`<div class="empty">No discs yet. Add the ones in your bag below.</div>`);
 }
 let photoFor=null;
 function discTab(t){$("dtabs").querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.dt===t));$("dbagv").hidden=t!=="bag";$("deditv").hidden=t!=="edit";if(t==="bag")drawBag();else drawDiscs()}
@@ -1676,6 +1732,12 @@ $("dlist").addEventListener("change",e=>{const t=e.target,k=t.dataset.dk;if(!k)r
   else d[k]=t.value===""?null:Math.max(-10,Math.min(k==="weight"?250:15,+t.value));
   saveDiscs(L);renderThrows();renderHist()});
 $("dlist").addEventListener("click",e=>{
+  const od=e.target.closest("[data-dord]");if(od){
+    // switching to My order starts from the order you see now (most used first), so nothing jumps around
+    if(od.dataset.dord==="mine"&&!ls.get("cg-discorder-set",false)){const me=draft.players[thrower()].name,O=bagOrder(me),L=discs(),inB=L.filter(d=>d.bag).sort((a,b)=>O.indexOf(a.name)-O.indexOf(b.name));saveDiscs([...inB,...L.filter(d=>!d.bag)]);ls.set("cg-discorder-set",true)}
+    ls.set("cg-discorder",od.dataset.dord);drawDiscs();renderThrows();return}
+  const mv=e.target.closest("[data-dmv]");if(mv){const [id,d]=mv.dataset.dmv.split(":"),L=discs(),i=L.findIndex(x=>x.id===id),k=i+ +d;
+    if(i>=0&&k>=0&&k<L.length){[L[i],L[k]]=[L[k],L[i]];saveDiscs(L);drawDiscs();renderThrows();const b=$("dlist").querySelector(`[data-dmv="${id}:${d}"]`);if(b&&!b.disabled)b.focus()}return}
   const pc=e.target.closest("[data-dpic]");if(pc){photoFor=pc.dataset.dpic;$("dphoto").click();return}
   const cc=e.target.closest("[data-dcol]");if(cc){const L=discs(),d=L.find(x=>x.id===cc.dataset.id);if(d){d.color=cc.dataset.dcol;saveDiscs(L);drawDiscs();renderThrows()}return}
   const b=e.target.closest("[data-ddel]");if(!b)return;
@@ -1801,12 +1863,12 @@ async function appImage(){
   return new Promise(ok=>cv.toBlob(ok,"image/png"));
 }
 $("appsend").onclick=async()=>{
-  try{if(navigator.share){await navigator.share({title:"Chain Gang",text:"Catch! Chain Gang is a free disc golf scorecard. No app store, no account, and it works with no signal.",url:APP_URL});return}}catch(err){if(err&&err.name==="AbortError")return}
+  try{if(navigator.share){await navigator.share({title:"Chain Gang",text:"Catch! Chain Gang is a free disc golf scorecard. No app store, no account, and it works with no signal.",url:APP_URL});count("app-shared");return}}catch(err){if(err&&err.name==="AbortError")return}
   $("appcopy").click();
 };
-$("appcopy").onclick=async()=>{try{await navigator.clipboard.writeText(APP_URL);$("appmsg").textContent="✓ Link copied. Paste it into a text or email."}catch{$("appmsg").textContent="Copy this by hand: "+APP_URL}};
+$("appcopy").onclick=async()=>{try{await navigator.clipboard.writeText(APP_URL);count("app-shared");$("appmsg").textContent="✓ Link copied. Paste it into a text or email."}catch{$("appmsg").textContent="Copy this by hand: "+APP_URL}};
 $("apppic").onclick=async()=>{$("appmsg").textContent="Making the picture…";
-  try{const how=await giveFile(await appImage(),"chain-gang-try-it.png","Try Chain Gang");$("appmsg").textContent=how?"✓ Picture "+how+".":""}catch(err){$("appmsg").textContent="";oops(err,"Could not make the picture")}};
+  try{const how=await giveFile(await appImage(),"chain-gang-try-it.png","Try Chain Gang");$("appmsg").textContent=how?"✓ Picture "+how+".":"";if(how)count("app-shared")}catch(err){$("appmsg").textContent="";oops(err,"Could not make the picture")}};
 $("sharefoot").onclick=e=>{e.preventDefault();openShareApp()};
 // ---------- Install Chain Gang: once a round is saved, offer to put the app on the home screen ----------
 // Chrome, Edge and Samsung Internet hand the page a "beforeinstallprompt" event when the app can be installed.
@@ -1837,7 +1899,7 @@ function renderInstall(){
   for(const id of ["inst","instr"]){const el=$(id);el.hidden=!show;if(el._h!==html){el.innerHTML=html;el._h=html}}
 }
 addEventListener("beforeinstallprompt",e=>{e.preventDefault();installEvt=e;renderInstall()}); // preventDefault: we show our own button at a good moment
-addEventListener("appinstalled",()=>{installEvt=null;installAsk=false;ls.set("cg-install","done");renderInstall()});
+addEventListener("appinstalled",()=>{count("app-installed");installEvt=null;installAsk=false;ls.set("cg-install","done");renderInstall()});
 document.addEventListener("click",async e=>{const b=e.target.closest("[data-inst]");if(!b)return;
   if(b.dataset.inst==="go"&&installEvt){const ev=installEvt;installEvt=null; // the event can open the install window only once
     try{await ev.prompt();const c=await ev.userChoice;ls.set("cg-install",c&&c.outcome==="accepted"?"done":"no")}catch{ls.set("cg-install","no")}}
@@ -1974,8 +2036,18 @@ function startAuto(){
 }
 // ---- Spoken summary when you arrive at a hole (off unless you turn it on) ----
 // ---- Caddy talk: what the Caddy says as you walk up to a hole, and which way to the next tee ----
-let spoke=null,walkUp=null;
-function sayIt(t){try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.rate=1;speechSynthesis.speak(u)}catch{}}
+let spoke=null,walkUp=null,walkFrom=null,walkStill=null,sayU=null,talking=0,talkT=0;
+// Android Chrome quietly drops a speak() that comes right after cancel(), and can drop an utterance nobody holds on to.
+// So: cancel only when something is still talking (then wait a moment), keep the utterance, and pause voice commands
+// while the Caddy talks (on Android the microphone takes the speaker away).
+function sayIt(t){const S=window.speechSynthesis;if(!S||!t)return;
+  const go=()=>{try{const u=new SpeechSynthesisUtterance(t);u.rate=1;u.lang=navigator.language||"en-US";
+    const V=S.getVoices?S.getVoices()||[]:[],l2=u.lang.slice(0,2),v=V.find(x=>x.lang===u.lang&&x.localService)||V.find(x=>x.lang===u.lang)||V.find(x=>(x.lang||"").slice(0,2)===l2);if(v)u.voice=v;
+    sayU=u;const done=()=>{if(sayU===u){sayU=null;talkOff()}};u.onend=done;u.onerror=done;
+    talking=Date.now();clearTimeout(talkT);talkT=setTimeout(done,2500+t.length*90); // in case the phone never says it finished
+    listenSync();if(S.paused&&S.resume)S.resume();S.speak(u)}catch{}};
+  if(S.speaking||S.pending){try{S.cancel()}catch{}setTimeout(go,250)}else go()}
+function talkOff(){talking=0;clearTimeout(talkT);setTimeout(listenSync,300)}
 const spoken=t=>t.replace(/′/g," feet").replace(/(\d)\s*ft\b/g,"$1 feet");
 // The sentences for hole i: par and length, the climb, every mark on the hole (nearest the tee first), your note, your history, a disc
 function caddyLines(i){
@@ -1991,13 +2063,26 @@ function caddyLines(i){
   const T=teeOrder();if(T&&draft.players.length>1)out.push(`${draft.players[T[0]].name} tees first.`);
   return out.map(spoken)}
 // Called whenever the Play screen shows a hole. With live GPS and a known tee, it waits until you are walking up (within 200 ft of the tee).
-function speakHole(force){
+function speakHole(force,arrived){
   if(!("speechSynthesis" in window))return;
   if(!force){if(!popt().voice||spoke===sel)return;
-    const T=hp(sel).tee;if(me&&T&&feet(me,T)>250){walkUp=sel;return}
+    const T=hp(sel).tee;if(!arrived&&me&&T&&feet(me,T)>250){if(walkUp!==sel){walkUp=sel;walkFrom=me;walkStill=null}return}
     spoke=sel;walkUp=null}
   sayIt(caddyLines(sel).join(" "))}
-function walkUpCheck(){const T=hp(sel).tee;if(walkUp===sel&&me&&T&&feet(me,T)<=200)speakHole()}
+// Every GPS reading while a hole waits to be described. It talks within 200 ft of the tee. A tee spot can be off
+// (marked from the wrong place), so it also talks once you have walked 150 ft or more and then stood still for 20 seconds.
+function walkUpCheck(){
+  if(walkUp!==sel||!me||spoke===sel||!popt().voice)return;const T=hp(sel).tee;
+  if(T&&feet(me,T)<=200){speakHole();return}
+  const now=Date.now();if(!walkStill||feet(me,walkStill.pt)>40){walkStill={pt:me,t:now};return}
+  if(walkFrom&&feet(me,walkFrom)>=150&&now-walkStill.t>=20000)speakHole(false,true)}
+// The line under the hole that says the Caddy is waiting for you to walk up, so you can see it is on
+function talkLine(){const b=$("ptalk");if(!b)return;const T=hp(sel).tee,w=popt().voice&&walkUp===sel&&spoke!==sel&&me&&T;
+  b.hidden=!w;if(w)b.innerHTML=`🔊 Caddy talk is on. It describes hole ${sel+1} when you reach the tee <small>${feet(me,T)}′ to go</small>`}
+// Turning Caddy talk on is a tap, so the phone lets it speak straight away: say so, which also proves the sound works
+function talkOn(){spoke=null;walkUp=null;const T=hp(sel).tee;
+  if(me&&T&&feet(me,T)>250){walkUp=sel;walkFrom=me;walkStill=null;sayIt(`Caddy talk is on. I will describe hole ${sel+1} when you get to the tee.`)}
+  else{spoke=sel;sayIt(["Caddy talk is on.",...caddyLines(sel)].join(" "))}}
 // Which way, and how far, from a to b
 const COMPASS=["north","northeast","east","southeast","south","southwest","west","northwest"],ARROWS=["↑","↗","→","↘","↓","↙","←","↖"];
 function headTo(a,b){const v=toXY(b,a),deg=(Math.atan2(v[0],-v[1])*180/Math.PI+360)%360,k=Math.round(deg/45)%8;return{ft:feet(a,b),word:COMPASS[k],arrow:ARROWS[k]}}
@@ -2027,7 +2112,7 @@ function playDist(){ // the only part that changes on every GPS reading, so the 
   // GPS light: how good the phone's last fix was. Green: within 20 ft. Amber: within 50. Red: rougher, or no fix in the last 15 seconds.
   const G=$("pgps"),fresh=lastFix&&Date.now()-lastFix.t<15000;G.hidden=watchId===null;
   G.className="gpsdot "+(!fresh?"r":lastFix.acc<=20?"g":lastFix.acc<=50?"a":"r");G.textContent=fresh?`GPS ±${lastFix.acc}′`:"GPS…";
-  walkUpCheck();
+  walkUpCheck();talkLine();
 }
 function renderNext(){ // the Next button, including the countdown
   const O=playOrder(),k=O.indexOf(sel),PARS=curPars(),last=k===O.length-1,ready=holeDone(sel),nx=$("pnext");
@@ -2043,7 +2128,8 @@ function renderPlay(){
   const c=COURSES[draft.course],X=hp(sel),PARS=curPars(),O=playOrder(),ON=new Set(O),k=O.indexOf(sel),n=draft.players.length;
   $("phole").textContent=sel+1;$("pof").textContent=k===sel&&O.length===c.par.length?`of ${O.length}`:`${ordN(k+1)} of ${O.length} today`;
   $("ppar").textContent=X.par;$("pparb").setAttribute("aria-label",`Par ${X.par}. Tap to change the par for hole ${sel+1}`);
-  $("pmeta").innerHTML=(X.ft?`${X.ft}′${X.pos?"":" posted"}`:"")+(X.pos?`${X.ft?"<br>":""}<button type="button" class="pinb" data-pin="${sel}" aria-label="Basket position ${esc(X.pos.id)}. Tap to switch to the next position">🧺 ${esc(X.pos.id)} ⟳</button>`:"");
+  $("pmeta").innerHTML=(X.ft?`${X.ft}′${X.pos?"":" posted"}`:"")+(X.ft?"<br>":"")+(X.pos?`<button type="button" class="pinb" data-posed aria-label="Basket position ${esc(X.pos.id)}. Tap to pick today's basket, or fix or add one">🧺 ${esc(X.pos.id)} ▾</button>`
+    :`<button type="button" class="pinb add" data-posed aria-label="Add basket positions (B, C…) from the tee sign for hole ${sel+1}">🧺 + B</button>`);
   const GL=ghostLine(sel);$("pghost").innerHTML=GL;$("pghost").hidden=!GL;
   // the Caddy card: marks on this hole (nearest the tee first) and your note. Tap 🔊 to hear the whole hole.
   {const note=(c.notes||{})[sel+1],ML=sortedMarks(c,sel,X),WL=wxLine(X.tee&&X.basket?bearing(X.tee,X.basket):null);$("pnote").hidden=!note&&!ML.length&&!WL;
@@ -2060,16 +2146,16 @@ function renderPlay(){
   const HH=holeHistory(pl.name,sel,AT);
   $("pintro").hidden=!HH.n&&!HH.drives;
   if(HH.n||HH.drives)$("pintro").innerHTML=`📊 <b>${esc(pl.name)} on this hole:</b> `+[HH.n?`average ${HH.avg.toFixed(1)}`:"",HH.n?`best ${HH.best}`:"",HH.n?`${HH.n} round${HH.n>1?"s":""}`:"",HH.drives?`drives average ${HH.drive}′${HH.disc?" with "+esc(HH.disc):""}`:""].filter(Boolean).join(" · ");
-  $("pplayers").className="pplayers"+(n>2?" many":"");
+  $("pplayers").className="pplayers"+(n>2?" many":"");const TK=tracked();
   $("pplayers").innerHTML=draft.players.map((p,q)=>{
     const done=p.scores.map((s,i)=>[s,PARS[i]]).filter((x,i)=>x[0]&&ON.has(i)),rel=sum(done.map(x=>x[0]))-sum(done.map(x=>x[1])),s=p.scores[sel],d=s-X.par,nt=myThrows(sel,p.name).length;
     const cl=!s?"z":s===1||d<=-2?"e":d===-1?"b":d===1?"o":d>=2?"d":"";
-    return `<div class="pp${q===j&&n>1?" thr":""}" style="--pc:${PCOL[q]}"><button type="button" class="pwho" data-thr="${q}" ${n>1?`aria-pressed="${q===j}"`:""}><b>${esc(p.name)}</b><small><span class="num ${cls(rel)}">${done.length?fmt(rel):"E"}</span>${done.length?` thru ${done.length}`:" · not started"}${q===j&&n>1?` · <i>throwing</i>`:""}${TO?`<span class="tee">tees ${ordN(TO.indexOf(q)+1)}</span>`:""}</small></button>
+    return `<div class="pp${q===j&&n>1?" thr":""}" style="--pc:${PCOL[q]}"><button type="button" class="pwho" data-thr="${q}" ${n>1?`aria-pressed="${q===j}"`:""}><b>${esc(p.name)}</b><small><span class="num ${cls(rel)}">${done.length?fmt(rel):"E"}</span>${done.length?` thru ${done.length}`:" · not started"}${q===j&&n>1?` · <i>${TK>=0?"🔒 tracked":"throwing"}</i>`:""}${TO?`<span class="tee">tees ${ordN(TO.indexOf(q)+1)}</span>`:""}</small></button>
       <span class="step"><button type="button" data-pb="-1" data-p="${q}" aria-label="${esc(p.name)} minus one">−</button>${s?`<span class="s num ${cl}">${s}</span>`:`<span class="s live">${nt?nt+" thrown":"–"}</span>`}<button type="button" class="plus" data-pb="1" data-p="${q}" aria-label="${esc(p.name)} plus one">+</button></span></div>`}).join("")+
     (draft.ghost?(()=>{const G=ghostVs(pl);return `<div class="pp" style="--pc:#8a96a3"><span class="pwho"><b>👻 ${esc(draft.ghost.n)}</b><small><span class="num ${cls(G.grel)}">${G.n?fmt(G.grel):"E"}</span> ghost</small></span><span class="step"><span class="s num">${ghostOn(sel)?draft.ghost.sc[sel]:"–"}</span></span></div>`})():"");
   // --- throw box ---
-  const L=myThrows(sel,pl.name),lie=lieOf(sel,pl.name),dd=lie&&X.basket?feet(lie,X.basket):null,holed=L.some(t=>t.made),cc=circleOf(dd),pen=penOf(pl.name,sel),B=bag(),noTee=!X.tee&&!L.length&&!(draft.skipTee||{})[sel];
-  let h=`<div class="phead"><span><b style="color:${PCOL[j]}">${esc(pl.name)}</b><span>${holed?"finished":noTee?"on the tee":"throw "+(L.length+1)}</span></span>`;
+  const L=myThrows(sel,pl.name),lie=lieOf(sel,pl.name),dd=lie&&X.basket?feet(lie,X.basket):null,holed=L.some(t=>t.made),cc=circleOf(dd),pen=penOf(pl.name,sel),B=bagOrder(pl.name),noTee=!X.tee&&!L.length&&!(draft.skipTee||{})[sel];
+  let h=trackRow()+`<div class="phead"><span><b style="color:${PCOL[j]}">${esc(pl.name)}</b><span>${holed?"finished":noTee?"on the tee":"throw "+(L.length+1)}</span></span>`;
   h+=`<div class="bag"><span>Disc:</span><button type="button" data-disc="" aria-pressed="${!curDisc()}">Any</button>${B.map(x=>`<button type="button" data-disc="${esc(x)}" aria-pressed="${curDisc()===x}"><span class="dmini">${discSVG(discBy(x)||{name:x,id:x},{small:true})}</span>${esc(x)}</button>`).join("")}<button type="button" data-mydiscs>${B.length?"🎒 My discs":"+ Add your discs"}</button></div></div>`;
   const SG=holed||noTee?null:suggestDisc(pl.name,playsLike(dd,elevAhead(sel,lie))??dd,AT);
   if(SG&&SG.name!==curDisc())h+=`<button type="button" class="sug" data-disc="${esc(SG.name)}">💡 Try the <b>${esc(SG.name)}</b>: you average ${Math.round(SG.avg)}′ with it${aimTip(SG)}</button>`;
@@ -2163,7 +2249,7 @@ $("play").addEventListener("click",e=>{
   const pn=t.closest("[data-pin]");if(pn){const x=hp(sel),L=x.list,k=L.findIndex(q=>q.id===x.pos.id);setPos(sel+1,L[(k+1)%L.length].id);renderCard();return}
   const sp=t.closest("[data-spot]");if(sp){markSpot(sp.dataset.spot,sp);return}
   if(t.closest("[data-skiptee]")){draft.skipTee={...(draft.skipTee||{}),[sel]:1};saveDraft();renderPlay();return}
-  const op=t.closest("[data-opt]");if(op){const k=op.dataset.opt;setPopt(k,!popt()[k]);if(k==="voice"&&popt().voice){spoke=null}renderMore();renderPlay();return}
+  const op=t.closest("[data-opt]");if(op){const k=op.dataset.opt;setPopt(k,!popt()[k]);if(k==="voice"&&popt().voice)talkOn();renderMore();renderPlay();return}
   if(t.closest("[data-snd]")){const on=ls.get("cg-sound",true)===false;ls.set("cg-sound",on);renderMore();if(on)chains(9,.4,.3);return}
   if(t.closest("#pmsync")){$("pmores").hidden=true;$("syncb").click();return}
   if(t.closest("#pmguide")){$("pmores").hidden=true;openGuide(sel,true);return}
@@ -2172,6 +2258,7 @@ $("play").addEventListener("click",e=>{
   if(t.closest("[data-mksave]")){saveMark();return}
   const md=t.closest("[data-mkdel]");if(md){deleteMark(md.dataset.mkdel);return}
   if(t.closest("[data-hear]")){speakHole(true);return}
+  if(t.closest("[data-posed]")){openPosEd();return}
   if(t.closest("#pmclose")||t===$("pmores")){$("pmores").hidden=true;return}
   if(t.closest("#pfback")){closeFinish();return}
   const fe=t.closest("[data-feel]");if(fe){const v=+fe.dataset.feel;draft.feel=draft.feel===v?0:v;saveDraft();renderFinish();return}
@@ -2575,7 +2662,7 @@ $("fieldd").addEventListener("click",e=>{
     else if(k==="new"){ls.set("cg-field",fieldAll().filter(x=>x.throws.length));fdId=null;fdSet=1;fdMsg="";fdView="";renderField();$("fieldd").scrollTop=0}
     else if(k==="help"){fdView="help";renderField();$("fieldd").scrollTop=0}
     else if(k==="helpok"){ls.set("cg-fieldhelp",1);fdView="";renderField();$("fieldd").scrollTop=0}
-    else if(k==="finish"&&S){S.done=Date.now();fieldSave(S);fdView="wrap";fdMsg="";renderField();$("fieldd").scrollTop=0;if(navigator.vibrate)navigator.vibrate([30,40,30])}
+    else if(k==="finish"&&S){S.done=Date.now();fieldSave(S);count("field-session-finished");fdView="wrap";fdMsg="";renderField();$("fieldd").scrollTop=0;if(navigator.vibrate)navigator.vibrate([30,40,30])}
     else if(k==="resume"&&S){delete S.done;fieldSave(S);fdSet=Math.max(1,...S.throws.map(q=>q.set||1));fdView="";fdMsg="";renderField();$("fieldd").scrollTop=0;if(fdWatch===null)fieldWatch(true)}
     else if(k==="trend"){if(fdView!=="dash")fdBack=fdView;fdView="trend";renderField();$("fieldd").scrollTop=0}
     else if(k==="dash"){if(fdView!=="trend")fdBack=fdView;fdView="dash";renderField();$("fieldd").scrollTop=0}
@@ -2616,6 +2703,35 @@ function openParPick(){
   $("ppard").showModal();
 }
 $("pparb").onclick=openParPick;
+// Basket spots for one hole, from the Play screen: pick today's, fix a distance or par from the tee sign, add one, remove the last.
+// A hole with no spots becomes A (its par, distance and basket as they are) plus B. Saved on the course, like the course editor does.
+function posRows(i){const c=COURSES[draft.course],h=i+1;if(posList(c,h))return c.pos[h];
+  const g=c.gps[h]||{};return[{id:"A",par:c.par[i],ft:c.ft[i]||0,...(c.par2&&c.par2[i]!=null?{par2:c.par2[i]}:{}),...(g.basket?{basket:g.basket}:{})}]}
+function posPut(i,L){const c=COURSES[draft.course],h=i+1;
+  if(L.length>1){c.pos[h]=L;c.par[i]=L[0].par;c.ft[i]=L[0].ft||0}
+  else{const A=L[0];delete c.pos[h];delete c.lastPos[h];if(draft.pos)delete draft.pos[h];c.par[i]=A.par;c.ft[i]=A.ft||0;if(A.basket)c.gps[h]={...(c.gps[h]||{}),basket:A.basket}}
+  saveCourses();saveDraft();renderCard();renderPlay();renderPosEd()}
+function openPosEd(){renderPosEd();$("pposd").showModal()}
+function renderPosEd(){if(!$("pposd"))return;const c=COURSES[draft.course],L=posRows(sel),cur=hp(sel).pos,adv=level()==="adv",one=L.length<2;
+  $("pposdh").textContent=`Basket spots for hole ${sel+1}`;
+  $("pposdsub").textContent=one?"This hole has one basket spot. If the tee sign shows more (A, B, C…), add them here with their distance and par.":"Tap the letter the tee sign points to today. Fix a distance or par to match the sign.";
+  $("pposbody").innerHTML=L.map((q,k)=>{const par=adv&&q.par2!=null?q.par2:q.par,on=one||(cur&&cur.id===q.id);
+    return `<div class="pprow${on?" on":""}"><button type="button" class="ppl" data-ppick="${esc(q.id)}" aria-pressed="${on}" aria-label="Use basket ${esc(q.id)} today">${esc(q.id)}</button>
+      <label>Feet<input type="number" inputmode="numeric" min="0" max="2000" data-pft="${k}" value="${q.ft||""}" placeholder="?"></label>
+      <label>Par<select data-ppar="${k}">${[2,3,4,5,6].map(v=>`<option${v===par?" selected":""}>${v}</option>`).join("")}</select></label>
+      <small>${q.basket?"📍 spot saved":"no map spot yet"}</small>${k&&k===L.length-1?`<button type="button" class="ppx" data-pdel aria-label="Remove basket ${esc(q.id)}">✕</button>`:""}</div>`}).join("")+
+    (L.length<8?`<button type="button" class="ppadd" data-padd2>＋ Add basket ${LETTERS[L.length]}</button>`:"")+
+    `<p class="note">To put a basket on the map: pick it, walk to it, and tap <b>🧺 Mark basket here</b>. Saved on the course for every round.</p>`}
+$("pposd").addEventListener("click",e=>{const t=e.target,L=JSON.parse(JSON.stringify(posRows(sel)));
+  const pk=t.closest("[data-ppick]");if(pk){if(L.length>1){setPos(sel+1,pk.dataset.ppick);renderCard();renderPlay();renderPosEd()}return}
+  if(t.closest("[data-padd2]")){const last=L[L.length-1];L.push({id:LETTERS[L.length],par:last.par,...(last.par2!=null?{par2:last.par2}:{}),ft:0});
+    const was=L.length===2;posPut(sel,L);if(was)setPos(sel+1,"A");
+    const f=$("pposbody").querySelector(`[data-pft="${L.length-1}"]`);if(f)f.focus();return}
+  if(t.closest("[data-pdel]")){const gone=L.pop();if(hp(sel).pos&&hp(sel).pos.id===gone.id)setPos(sel+1,L[0].id);posPut(sel,L);return}
+  if(t.closest("#pposdone"))$("pposd").close()});
+$("pposd").addEventListener("change",e=>{const t=e.target,L=JSON.parse(JSON.stringify(posRows(sel))),adv=level()==="adv";
+  if(t.dataset.pft!=null){const q=L[+t.dataset.pft];if(q){q.ft=Math.max(0,Math.min(2000,Math.round(+t.value||0)));posPut(sel,L)}}
+  if(t.dataset.ppar!=null){const q=L[+t.dataset.ppar];if(q){if(adv&&q.par2!=null)q.par2=+t.value;else q.par=+t.value;posPut(sel,L)}}});
 $("ppardrow").addEventListener("click",e=>{const b=e.target.closest("[data-pp]");if(!b)return;$("ppard").close();setPar(sel,+b.dataset.pp)});
 
 // ---------- Round recap ----------
@@ -3630,8 +3746,8 @@ $("cshfile").onclick=async()=>{
   const body={app:"chain-gang",type:"course",version:1,course:courseBody(c)};
   const fname=c.name.replace(/[^\w-]+/g,"-").replace(/^-|-$/g,"").toLowerCase()+".chaingang.json";
   const file=new File([JSON.stringify(body,null,1)],fname,{type:"application/json"});
-  try{if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title:c.name,text:`${c.name} for Chain Gang, the free disc golf scorecard`});$("cshd").close();return}}catch(err){if(err&&err.name==="AbortError")return}
-  const a=document.createElement("a");a.href=URL.createObjectURL(file);a.download=fname;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  try{if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title:c.name,text:`${c.name} for Chain Gang, the free disc golf scorecard`});count("course-shared-file");$("cshd").close();return}}catch(err){if(err&&err.name==="AbortError")return}
+  const a=document.createElement("a");a.href=URL.createObjectURL(file);a.download=fname;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);count("course-shared-file");
   $("cshd").close();$("msg").textContent=`Saved ${fname}. Send it to a friend and they can tap Import course.`;
 };
 // The whole course as a link, small enough for a QR code. Notes and hill profiles are left out to keep the code easy to scan.
@@ -3656,6 +3772,7 @@ $("cshqr").onclick=async()=>{
   try{await loadScript("lib/qrcode.js");cshLink=await courseLink(editKey);
     $("cshqrimg").innerHTML=qrSVG(cshLink,"L").svg;$("cshopts").hidden=true;$("cshqrbox").hidden=false;
     $("cshqrnote").textContent="Your friend opens their phone camera and points it here. Turn your screen brightness up if it struggles.";
+    count("course-shared-qr");
   }catch(err){$("cshsub").textContent="Couldn't make the code: "+(err.message||err)}
 };
 $("cshback").onclick=()=>{$("cshopts").hidden=false;$("cshqrbox").hidden=true};
@@ -3836,7 +3953,7 @@ $("pubgo").onclick=async()=>{
       catch{throw new Error("It didn't go through. Check your signal and try again in a minute.")}
     }
     ls.set("cg-shared",{...ls.get("cg-shared",{}),[key]:{id:j.id||0,t:Date.now()}});
-    $("pubmsg").textContent="✅ Sent. It is waiting for review and will show up in the Course library once it's approved. Thank you for mapping it.";$("pubgo").hidden=true;$("pubcancel").textContent="Done";
+    count("course-shared-library");$("pubmsg").textContent="✅ Sent. It is waiting for review and will show up in the Course library once it's approved. Thank you for mapping it.";$("pubgo").hidden=true;$("pubcancel").textContent="Done";
   }catch(err){$("pubmsg").textContent="⚠️ "+(err.message||err);$("pubgo").disabled=false}
 };
 // Browse and add shared courses. The list is kept on the phone, so it still opens with no signal.
@@ -4297,8 +4414,8 @@ function heard(text){
 // "aim 15 feet right": only when the switch is on and the disc really does finish to one side
 function aimTip(r,spokenForm){if(!con("aim")||!r||r.side==null||r.flights<5||Math.abs(r.side)<10)return "";const n=Math.round(Math.abs(r.side)/5)*5,way=r.side<0?"right":"left";return spokenForm?` Aim ${n} feet ${way}: it finishes ${r.side<0?"left":"right"} for you.`:` · aim ${n}′ ${way}`}
 function listenSync(){ // listen exactly while the Play screen is open, the page is showing and the switch is on
-  earWant=!!SR&&con("listen")&&$("play").open&&document.visibilityState==="visible";
-  const b=$("pear");if(b){b.hidden=!(con("listen")&&$("play").open);b.classList.toggle("off",!earWant);b.textContent=!SR?"🎙 Voice commands need Chrome (tap for more)":earWant?'🎙 Listening: say "Caddy, landed here"':"🎙 Voice is paused"}
+  earWant=!!SR&&con("listen")&&$("play").open&&document.visibilityState==="visible"&&!talking;
+  const b=$("pear");if(b){b.hidden=!(con("listen")&&$("play").open);b.classList.toggle("off",!earWant);b.textContent=!SR?"🎙 Voice commands need Chrome (tap for more)":earWant?'🎙 Listening: say "Caddy, landed here"':talking?"🔊 Caddy is talking…":"🎙 Voice is paused"}
   if(!earWant){if(ear){const e=ear;ear=null;try{e.onend=null;e.abort()}catch{}}return}
   if(ear)return;
   try{const r=new SR();r.continuous=true;r.interimResults=false;r.lang=navigator.language||"en-US";r.maxAlternatives=3;
@@ -4501,6 +4618,9 @@ $("discd").addEventListener("close",caddySoon);$("dcard").addEventListener("clos
 
 if(DONATE_URL){$("donate").href=DONATE_URL;$("donate-wrap").hidden=false;$("info-donate-a").href=DONATE_URL;$("info-donate").hidden=false}
 $("infob").onclick=()=>$("info").showModal();
+// Privacy: say plainly whether this copy of the app counts anything, and let the player switch it off
+$("privnone").hidden=!!COUNT_CODE;$("privcount").hidden=!COUNT_CODE;$("countok").checked=ls.get("cg-count",true)!==false;
+$("countok").onchange=()=>{ls.set("cg-count",$("countok").checked);if(!$("countok").checked)ls.set("cg-countq",[])};
 // First visit: a short welcome (name, course, go) instead of the long help page. A link (invite, challenge, sticker, course) has its own welcome.
 function openFirst(){
   $("fcourse").innerHTML=Object.entries(COURSES).map(([k,c])=>`<option value="${esc(k)}"${k===draft.course?" selected":""}>${esc(courseLabel(c))}</option>`).join("")+`<option value="__new">My course is not here: build it</option>`;
@@ -4524,6 +4644,13 @@ if(!ls.get("cg-seen-info",false)){ls.set("cg-seen-info",true);
 // aces already on the card when the app opens were celebrated before
 draft.aced=[...new Set([...(draft.aced||[]),...draft.players.flatMap(p=>p.scores.map((s,i)=>s===1?p.name+"|"+i:null).filter(Boolean))])];
 document.body.dataset.tab=curTab;showTab(curTab);
+// Usage counts for this opening: one visit, and once a week "week-N" = how many weeks since this phone first used Chain Gang.
+// That is how we can tell whether players come back, with no id: GoatCounter just sees a count of "week-2", "week-3"...
+{const first=[ls.get("cg-first",today()),...rounds.map(r=>r.date).filter(d=>/^\d{4}-\d\d-\d\d$/.test(d||""))].sort()[0];ls.set("cg-first",first);
+  const wk=Math.floor((Date.parse(today())-Date.parse(first))/(7*864e5))+1,lbl=wk>=10?"week-10-plus":"week-"+wk;
+  count(installedNow()?"/installed":"/app",false);
+  if(ls.get("cg-count-wk","")!==lbl){ls.set("cg-count-wk",lbl);count(lbl)}
+  setTimeout(countFlush,4000)}
 renderCard();renderHist();renderInstall();joinFromLink();challengeFromLink().then(()=>resumeChallenge());teeFromLink();courseFromLink();
 // The phone reloaded the page in the middle of a round on the play screen: go straight back to it
 if(ls.get("cg-play","")===(draft.gid||"1")&&!location.hash&&(draft.players.some(p=>p.scores.some(Boolean))||draft.throws.length))openPlay();
@@ -4553,4 +4680,200 @@ if("serviceWorker" in navigator&&location.protocol.startsWith("http"))navigator.
     },()=>{$("store").textContent="Cloud sync unavailable; saving on this device."});
   }catch{$("store").textContent="Cloud sync unavailable; saving on this device."}
 })();
+// ---- The four numbers on a disc: a plain explainer, with one sketch that bends as you change the numbers ----
+// The sketch is an illustration of what the words mean, not a prediction: it uses the same simple rule as the flight chart
+// (turn = a drift early, while the disc is fast; fade = a hook late, as it slows), and its length only says "flies shorter / farther".
+const FL_RANGE={speed:[1,14],glide:[1,7],turn:[-5,1],fade:[0,5]};
+const FL_PRESETS=[["Putter",2,3,0,1],["Midrange",5,4,-1,1],["Fairway driver",7,5,-2,1],["Distance driver",12,5,-1,3],["Very understable",9,5,-4,1],["Very overstable",10,3,0,4]];
+const FL_HANDS={rhbh:["Right-handed backhand",1],rhfh:["Right-handed forehand",-1],lhbh:["Left-handed backhand",-1],lhfh:["Left-handed forehand",1]};
+// "Your throw" stays fixed while the disc changes: [label, the fastest disc speed this throw brings to life, how far it carries]
+const FL_THROW={easy:["Easy",6,.7],avg:["Average",9,.85],hard:["Hard",12,1]};
+let fl={speed:7,glide:5,turn:-2,fade:1,hand:ls.get("cg-flhand","rhbh"),thr:ls.get("cg-flthrow","avg"),name:""},flPin=null;
+// What one fixed throw does to a disc: too slow for the disc = less turn, more fade, less carry; faster than it needs = more turn
+function flEff(f){const T=FL_THROW[f.thr]||FL_THROW.avg,over=Math.max(0,f.speed-T[1]),r=T[1]/f.speed,c=(v,a,b)=>Math.max(a,Math.min(b,v)),boost=1+.25*c((r-1.3)/.7,0,1);
+  return{over,boost,turn:f.turn<0?f.turn*c((r-.55)/.45,0,1)*boost:f.turn,fade:f.fade*(1+Math.max(0,1-r)),len:(110+20*f.speed+10*f.glide)/460*T[2]*Math.max(.6,1-.07*over)}}
+const flNum=(v,signed)=>(signed&&v>0?"+":"")+String(v).replace("-","−"); // only turn is written with a plus sign
+const flSide=(t,f)=>{const E=flEff(f),k=Math.min(1.6,E.len/.55);return t=>(-E.turn*9*Math.sin(Math.PI*.75*t)*.9-E.fade*11*t**3)*k*(FL_HANDS[f.hand]||FL_HANDS.rhbh)[1]};
+function flightWords(f){
+  const m=(FL_HANDS[f.hand]||FL_HANDS.rhbh)[1],x=flSide(0,f),turnSide=m>0?"right":"left",fadeSide=m>0?"left":"right";
+  let peak=0;for(let i=0;i<=40;i++)peak=Math.max(peak,x(i/40)*m);const end=-x(1)*m; // peak: toward the turn side; end: toward the fade side
+  const amt=v=>v<10?"a little":v<24?"clearly":"a lot",s=f.turn+f.fade;
+  const stab=s<0?["Understable","It likes to drift the turn way and fades only a little. Easier for slower arms; in a headwind it can turn too far."]:s<2?["Stable","It mostly goes where you point it, with a gentle finish. The workhorse kind of disc."]:["Overstable","It resists turning and always finishes with a hook. Dependable in wind and around corners, but it costs distance."];
+  const say=(peak>=4?`It drifts ${amt(peak)} to the ${turnSide} while it is flying fast`:`It holds a straight line while it is flying fast`)+
+    (end>=4?`, then hooks ${amt(end)} to the ${fadeSide} as it slows down.`:end>-4?(peak>=4?`, then settles back close to your line.`:` and lands close to where you aimed.`):`, and never comes all the way back: it lands to the ${turnSide}.`);
+  const sp=f.speed<=3?"Putter speed: anyone can throw it fast enough.":f.speed<=6?"Midrange speed: comfortable for most players.":f.speed<=9?"Fairway driver speed: it wants a solid, smooth throw.":"Distance driver speed: it needs a fast arm to fly the way its numbers say.";
+  const gl=f.glide<=2?"Low glide: it comes down quickly, which helps on approaches and in wind.":f.glide<=4?"Medium glide: an ordinary amount of hang time.":"High glide: it stays in the air a long time, which adds distance.";
+  const E=flEff(f),T=FL_THROW[f.thr]||FL_THROW.avg,thr=E.over>=2?`${T[0]} throw, speed ${flNum(f.speed)} disc: the throw is too slow for it, so it turns less, fades sooner and lands shorter than its numbers promise.`:E.over>0?`${T[0]} throw, speed ${flNum(f.speed)} disc: just short of the speed it wants, so it fades a touch early.`:E.boost>=1.1&&f.turn<=-2?`${T[0]} throw, speed ${flNum(f.speed)} disc: faster than it needs, so it turns more than its number says.`:`${T[0]} throw, speed ${flNum(f.speed)} disc: fast enough, so it flies the way its numbers say.`;
+  return{stab,say,sp,gl,peak,end,thr}}
+function flightSketch(f){
+  const W=360,H=224,cx=W/2,y0=H-30,k=1.25,pts=q=>{const len=Math.min(1,flEff(q).len*1.15),top=y0-len*(y0-30),x=flSide(0,q),L=[];for(let i=0;i<=40;i++){const t=i/40;L.push([cx+x(t)*k,y0-(y0-top)*t])}return L},
+    dOf=L=>L.map((p,i)=>(i?"L":"M")+p[0].toFixed(1)+","+p[1].toFixed(1)).join(""),P=pts(f),d=dOf(P),G=flPin?pts({...flPin,hand:f.hand,thr:f.thr}):null,
+    m=(FL_HANDS[f.hand]||FL_HANDS.rhbh)[1],w=flightWords(f),end=P[40];
+  let pk=P[0];for(const p of P)if((p[0]-cx)*m>(pk[0]-cx)*m)pk=p;
+  const lab=(p,txt,side)=>`<text x="${(p[0]+side*12).toFixed(1)}" y="${(p[1]+4).toFixed(1)}" text-anchor="${side>0?"start":"end"}" font-size="12" font-weight="800" font-family="Montserrat,system-ui,sans-serif" fill="var(--jun)" paint-order="stroke" stroke="var(--card)" stroke-width="4">${txt}</text>`;
+  let g=`<rect x="6" y="6" width="${W-12}" height="${H-34}" rx="12" fill="#72AE5A" fill-opacity=".13"/>`+
+    `<line x1="${cx}" x2="${cx}" y1="14" y2="${y0}" stroke="currentColor" opacity=".4" stroke-dasharray="3 5"/><text x="${cx}" y="22" text-anchor="middle" font-size="10.5" fill="currentColor" opacity=".7" paint-order="stroke" stroke="var(--card)" stroke-width="3">where you aimed</text>`+
+    (G?`<path id="flghost" d="${dOf(G)}" fill="none" stroke="currentColor" stroke-width="3" stroke-dasharray="2 7" stroke-linecap="round" opacity=".6"/><circle cx="${G[40][0].toFixed(1)}" cy="${G[40][1].toFixed(1)}" r="6" fill="var(--card)" stroke="currentColor" stroke-width="2" opacity=".75"/>`:"")+
+    `<path id="flpath" d="${d}" fill="none" stroke="var(--jun)" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>`+
+    (w.peak>=4?lab(pk,"TURN",m):"")+(w.end>=4?lab(P[35],"FADE",m):"")+
+    `<circle cx="${end[0].toFixed(1)}" cy="${end[1].toFixed(1)}" r="9" fill="#3FA7DD" stroke="#fff" stroke-width="2.5"/><circle cx="${end[0].toFixed(1)}" cy="${end[1].toFixed(1)}" r="3.4" fill="none" stroke="#fff" stroke-width="1.5" opacity=".8"/>`+
+    (matchMedia("(prefers-reduced-motion: reduce)").matches?"":`<circle r="6" fill="#fff" stroke="#1F78B4" stroke-width="2.5"><animateMotion dur="2.4s" repeatCount="indefinite" path="${d}" keyPoints="0;1;1" keyTimes="0;.8;1" calcMode="linear"/></circle>`)+
+    `<text x="${cx}" y="${H-10}" text-anchor="middle" font-size="11" font-weight="700" fill="currentColor">▲ tee</text><text x="12" y="${H-10}" font-size="10.5" fill="currentColor" opacity=".65">◀ left</text><text x="${W-12}" y="${H-10}" text-anchor="end" font-size="10.5" fill="currentColor" opacity=".65">right ▶</text>`;
+  return `<svg id="flsvg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Sketch of the flight seen from above: ${esc(w.say)}" font-family="system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif">${g}</svg>`}
+function flightDraw(){
+  const w=flightWords(fl);
+  $("flnums").innerHTML=["speed","glide","turn","fade"].map(k=>`<span><b class="num">${flNum(fl[k],k==="turn")}</b>${k}</span>`).join("");
+  $("flname").textContent=fl.name?fl.name:"";$("flname").hidden=!fl.name;
+  $("flsk").innerHTML=flightSketch(fl);
+  $("flstab").textContent=w.stab[0];$("flstab").dataset.s=w.stab[0].toLowerCase();$("flsay").textContent=w.say;
+  $("flpinned").innerHTML=flPin?`<span><i aria-hidden="true"></i>Pinned: <b class="num">${["speed","glide","turn","fade"].map(k=>flNum(flPin[k],k==="turn")).join(" | ")}</b>${flPin.name?" "+esc(flPin.name):""}</span><button type="button" data-flunpin aria-label="Remove the pinned disc">✕</button>`:"";
+  $("flpin").hidden=!!flPin&&["speed","glide","turn","fade"].every(k=>flPin[k]===fl[k]);
+  $("flightd").querySelectorAll("[data-flthr]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.flthr===fl.thr));
+  $("flmore").innerHTML=`<li>${w.thr}</li><li>${w.sp}</li><li>${w.gl}</li><li><b>${w.stab[0]}:</b> ${w.stab[1]}</li>`;
+  for(const k of Object.keys(FL_RANGE)){const i=$("flightd").querySelector(`input[data-fl="${k}"]`);if(i){i.value=fl[k];i.setAttribute("aria-valuetext",flNum(fl[k],k==="turn"));$("flv"+k).textContent=flNum(fl[k],k==="turn")}}
+  $("flightd").querySelectorAll("[data-flp]").forEach(b=>{const p=FL_PRESETS[+b.dataset.flp];b.setAttribute("aria-pressed",!fl.name&&p[1]===fl.speed&&p[2]===fl.glide&&p[3]===fl.turn&&p[4]===fl.fade)});
+  $("flightd").querySelectorAll("[data-flmine]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.flmine===fl.name));
+}
+function renderFlight(){
+  const mine=discs().filter(d=>["speed","glide","turn","fade"].every(k=>d[k]!=null&&d[k]!==""&&Number.isFinite(+d[k]))).slice(0,10);
+  const sl=(k,label,line)=>`<label class="flsl"><span><b>${label}</b> <em class="num" id="flv${k}"></em><small>${line}</small></span><input type="range" data-fl="${k}" min="${FL_RANGE[k][0]}" max="${FL_RANGE[k][1]}" step="0.5" aria-label="${label}"></label>`;
+  const see=(pairs)=>`<div class="flsee">${pairs.map(([txt,set])=>`<button type="button" data-flset="${set}">${txt}</button>`).join("")}</div>`;
+  const card=(k,ic,t,range,head,body,extra)=>`<section class="flcard" data-flc="${k}"><h3><span class="flbadge num" aria-hidden="true">${ic}</span>${t} <small>${range}</small></h3><p class="flhead">${head}</p>${body}${extra||""}</section>`;
+  $("flightbody").innerHTML=`
+  <p class="note">Every disc has four numbers on it, always in the same order: <b>speed, glide, turn, fade</b>. They are the maker's short description of how the disc flies. Change them below and watch the sketch.</p>
+  <div class="fllabbox"><div class="flstage"><div class="flnums" id="flnums" aria-label="The four numbers"></div><div class="flname" id="flname" hidden></div><div id="flsk"></div>
+    <div class="flpinned" id="flpinned"></div>
+    <p class="flread"><b id="flstab"></b> <span id="flsay"></span></p></div>
+  <p class="small-note">A sketch seen from above, not a measurement. The throw stays exactly the same, so the only thing that changes the line is the disc.</p>
+  <div class="row flrow"><span class="fllab">Your throw</span><span class="seg" role="group" aria-label="Your throw">${Object.entries(FL_THROW).map(([k,[l]])=>`<button type="button" data-flthr="${k}" aria-pressed="false">${l}</button>`).join("")}</span><span class="sp"></span><button type="button" id="flpin">📌 Pin to compare</button></div>
+  <div class="flsliders">${sl("speed","Speed","how fast it must be thrown")}${sl("glide","Glide","how long it stays up")}${sl("turn","Turn","the drift early in the flight")}${sl("fade","Fade","the hook at the end")}</div>
+  <label class="flhandl">Thrown as a <select id="flhand" aria-label="How the disc is thrown">${Object.entries(FL_HANDS).map(([k,[l]])=>`<option value="${k}"${fl.hand===k?" selected":""}>${l}</option>`).join("")}</select></label>
+  <ul class="flmore" id="flmore"></ul>
+  <h3>Try a typical disc</h3><div class="flchips">${FL_PRESETS.map((p,i)=>`<button type="button" data-flp="${i}" aria-pressed="false">${p[0]}<small class="num">${p.slice(1).map((v,i)=>flNum(v,i===2)).join(" | ")}</small></button>`).join("")}</div>
+  ${mine.length?`<h3>Or one of yours</h3><div class="flchips">${mine.map(d=>`<button type="button" data-flmine="${esc(d.name)}" aria-pressed="false">${esc(d.name)}<small class="num">${[d.speed,d.glide,d.turn,d.fade].map((v,i)=>flNum(+v,i===2)).join(" | ")}</small></button>`).join("")}</div>`:""}
+  </div><h2 class="flh2">What each number means</h2>
+  ${card("speed","1","Speed","1 to 14","How fast the disc has to be thrown.",`<p>Speed is <b>not</b> how far the disc goes. It is how fast you must throw it before the other three numbers come true. Fast discs have a wide, sharp rim that cuts through the air. Thrown too slowly, a fast disc drops and hooks early, and often lands shorter than a slower disc would.</p>
+    <ul class="fllist"><li><b>1 to 3</b> putters</li><li><b>4 to 5</b> midranges</li><li><b>6 to 8</b> fairway drivers</li><li><b>9 to 14</b> distance drivers</li></ul><p class="fltip">💡 New to the game? A disc of speed 9 or less will usually fly farther and straighter for you than a 12. Pin a 9, then slide speed to 12 with "Your throw" on Average, and watch the 12 land shorter.</p>`,see([["See a 3","speed:3"],["See a 9","speed:9"],["See a 12","speed:12"]]))}
+  ${card("glide","2","Glide","1 to 7","How long the disc stays in the air.",`<p>More glide means more carry from the same throw, which helps distance and helps newer players. Less glide means the disc comes down sooner and gets pushed around less by the wind, which helps on approach shots and on windy days.</p><p class="fltip">💡 A high-glide putter can sail past the basket. Many players putt with glide 2 or 3.</p>`,see([["See a 2","glide:2"],["See a 6","glide:6"]]))}
+  ${card("turn","3","Turn","+1 to −5","The drift early in the flight, while the disc is fast.",`<p>For a right-handed backhand, turn is how much the disc drifts to the <b>right</b> in the first part of its flight. The more negative the number, the more it drifts: −4 turns a lot, 0 does not turn, +1 fights it.</p><p>Turn only shows up when the disc is thrown fast enough, and a headwind makes every disc turn more. A disc with a lot of turn is called <b>understable</b>: easier for slower arms, and good for long, gentle curves and rollers.</p>`,see([["See 0","turn:0"],["See −4","turn:-4"]]))}
+  ${card("fade","4","Fade","0 to 5","The hook at the end, as the disc slows down.",`<p>For a right-handed backhand, fade is how hard the disc hooks to the <b>left</b> at the end. 0 finishes almost straight; 5 hooks hard.</p><p>Fade is the most dependable of the four numbers, because every throw slows down. A disc with a lot of fade is called <b>overstable</b>: it holds up in wind and gets around corners, but it gives up distance.</p>`,see([["See 0","fade:0"],["See a 4","fade:4"]]))}
+  <section class="flcard"><h3>Left-handed, or throwing forehand?</h3><p>Everything is mirrored. For a left-handed backhand or a right-handed forehand, turn drifts <b>left</b> and fade hooks <b>right</b>. Pick how you throw under the sliders and the sketch flips.</p></section>
+  <section class="flcard"><h3>What else changes the flight</h3><ul class="fllist wide">
+    <li><b>Your arm speed.</b> Slower than the disc wants: less turn, more fade. Faster: more turn. Switch "Your throw" above between Easy and Hard to see it.</li>
+    <li><b>The angle you let go at.</b> Outside edge tilted down (hyzer) adds fade. Tilted up (anhyzer) adds turn.</li>
+    <li><b>Wind.</b> A headwind makes a disc act less stable (more turn). A tailwind makes it act more stable and drop sooner.</li>
+    <li><b>Wear.</b> A disc that has hit a lot of trees turns more than it did when new.</li>
+    <li><b>Weight.</b> Lighter discs are easier to get up to speed. Heavier discs handle wind better.</li></ul></section>
+  <section class="flcard"><h3>The numbers are a promise. Your throws are the truth.</h3><p>There is no shared standard: each company rates its own discs, so a 9 from one brand can fly like an 8 from another. That is why Chain Gang also measures where your own throws land. Open a disc in your bag to see the maker's promise next to your real landings.</p>
+    <div class="row"><button type="button" id="flbag">🎒 Open my discs</button><button type="button" data-openbagmap>🗺 Bag map and what to buy next</button></div></section>`;
+  flightDraw();
+}
+function openFlight(d){
+  if(d&&["speed","glide","turn","fade"].every(k=>d[k]!=null&&d[k]!==""&&Number.isFinite(+d[k])))fl={...fl,speed:+d.speed,glide:+d.glide,turn:+d.turn,fade:+d.fade,name:d.name||""};
+  renderFlight();if(!$("flightd").open)$("flightd").showModal();$("flightd").scrollTop=0}
+$("flightd").addEventListener("input",e=>{const k=e.target.dataset.fl;if(!k)return;fl[k]=+e.target.value;fl.name="";flightDraw()});
+$("flightd").addEventListener("change",e=>{if(e.target.id==="flhand"){fl.hand=e.target.value;ls.set("cg-flhand",fl.hand);flightDraw()}});
+$("flightd").addEventListener("click",e=>{
+  const p=e.target.closest("[data-flp]"),mn=e.target.closest("[data-flmine]"),st=e.target.closest("[data-flset]");
+  if(p){const P=FL_PRESETS[+p.dataset.flp];fl={...fl,speed:P[1],glide:P[2],turn:P[3],fade:P[4],name:""};flightDraw();$("flightd").querySelector(".flstage").scrollIntoView({block:"start",behavior:"smooth"})}
+  else if(mn){const d=discBy(mn.dataset.flmine);if(d){fl={...fl,speed:+d.speed,glide:+d.glide,turn:+d.turn,fade:+d.fade,name:d.name};flightDraw();$("flightd").querySelector(".flstage").scrollIntoView({block:"start",behavior:"smooth"})}}
+  else if(st){const [k,v]=st.dataset.flset.split(":");fl[k]=+v;fl.name="";flightDraw();$("flightd").querySelector(".flstage").scrollIntoView({block:"start",behavior:"smooth"})}
+  else if(e.target.closest("[data-flthr]")){fl.thr=e.target.closest("[data-flthr]").dataset.flthr;ls.set("cg-flthrow",fl.thr);flightDraw()}
+  else if(e.target.closest("#flpin")){flPin={speed:fl.speed,glide:fl.glide,turn:fl.turn,fade:fl.fade,name:fl.name};flightDraw()}
+  else if(e.target.closest("[data-flunpin]")){flPin=null;flightDraw()}
+  else if(e.target.closest("#flbag")){e.preventDefault();$("flightd").close();openDiscs("bag")}});
+document.addEventListener("click",e=>{if(e.target.closest("[data-openflight]")){e.preventDefault();openFlight()}});
+$("cdflight").onclick=()=>openFlight();
+$("dwhy").onclick=()=>openFlight();
+$("dcwhy").onclick=()=>openFlight(discs().find(x=>x.id===cardDisc));
+// ---- Bag map: every disc in the bag placed by speed (rows) and stability (columns), the empty spots that matter marked as gaps,
+// and "What should I buy next?" built from those gaps, from how far this player really throws, and from the shelf. ----
+const BM_ROWS=[["dist","Distance","speed 9+"],["fair","Fairway","speed 6–8"],["mid","Midrange","speed 4–5"],["putt","Putter","speed 1–3"]];
+const BM_COLS=[["under","Understable","turns easily"],["stable","Stable","flies straight"],["over","Overstable","always fades"]];
+// Well-known discs with the numbers their makers print (speed, glide, turn, fade). Examples only: nothing is sold or linked.
+const BUY_CAT=[["Aviar","Innova",2,3,0,1],["Judge","Dynamic Discs",2,4,0,1],["P2","Discmania",2,3,0,1],["Luna","Discraft",3,3,0,3],["Envy","Axiom",3,3,-1,2],
+  ["Buzzz","Discraft",5,4,-1,1],["Mako3","Innova",5,5,0,0],["Roc3","Innova",5,4,0,3],["Zone","Discraft",4,3,0,3],["Pig","Innova",4,1,0,3],["Stingray","Innova",4,5,-3,1],
+  ["Leopard3","Innova",7,5,-2,1],["Diamond","Latitude 64",8,6,-3,1],["River","Latitude 64",7,7,-1,1],["FD","Discmania",7,6,0,1],["Teebird","Innova",7,5,0,2],["Eagle","Innova",7,4,-1,3],
+  ["Sidewinder","Innova",9,5,-3,1],["Heat","Discraft",9,6,-3,1],["Roadrunner","Innova",9,5,-4,1],["Valkyrie","Innova",9,4,-2,2],["Escape","Dynamic Discs",9,5,-1,2],["Undertaker","Discraft",9,5,-1,2],
+  ["Thunderbird","Innova",9,5,0,2],["Firebird","Innova",9,3,0,4],["Beast","Innova",10,5,-2,2],["Tern","Innova",12,6,-3,2],["Shryke","Innova",13,6,-2,2],["Wraith","Innova",11,5,-1,3],["Destroyer","Innova",12,5,-1,3]];
+const bmNum=d=>["speed","glide","turn","fade"].every(k=>d[k]!=null&&d[k]!==""&&Number.isFinite(+d[k]));
+const bmRow=d=>{const s=d.speed!=null&&d.speed!==""&&Number.isFinite(+d.speed)?+d.speed:null;return s!=null?(s<=3?"putt":s<=5?"mid":s<=8?"fair":"dist"):({putter:"putt",midrange:"mid",fairway:"fair",driver:"dist"})[d.type||""]||null};
+const bmCol=d=>{if(!["turn","fade"].every(k=>d[k]!=null&&d[k]!==""&&Number.isFinite(+d[k])))return null;const s=+d.turn+ +d.fade;return s<0?"under":s<2?"stable":"over"};
+// What each spot is for, the numbers to look for (by throw: easy, average, hard), and how much it matters (0 = never called a gap)
+const BM_SPOT={
+  "putt":{t:"A putter",why:"There is no putter in the bag. It is the one disc every bag needs: it flies straight at low speed and sits down near the basket.",num:[2,3,0,1],pri:[100,100,100]},
+  "mid|stable":{t:"A straight midrange",why:"Nothing in the bag is a point-and-shoot midrange. It is the most used disc for shots of about 150 to 250 feet, and the best one to learn with.",num:[5,4,-1,1],pri:[90,90,90]},
+  "fair|under":{t:"An understable fairway driver",why:"Nothing in the bag turns easily. This is the easy-distance disc: it stays in the air on a smooth throw, holds a turning line, and is the best first driver.",num:[7,5,-2,1],pri:[85,70,50]},
+  "fair|stable":{t:"A straight fairway driver",why:"Nothing in the bag is a straight fairway driver. It is the disc for tight, wooded fairways where a midrange comes up short.",num:[7,6,0,1],pri:[75,75,75]},
+  "mid|over":{t:"An overstable approach disc",why:"Nothing slow in the bag always fades. That is the safe choice in wind, for forehand approaches and for getting around a corner near the basket.",num:[4,3,0,3],pri:[60,60,60]},
+  "fair|over":{t:"An overstable fairway driver",why:"No fairway driver in the bag fights the wind. This one holds its line into a headwind and finishes with a hook you can count on.",num:[7,5,0,2],pri:[40,62,65]},
+  "dist|stable":{t:"A straight distance driver",why:"No distance driver in the bag flies straight for its speed. It is the workhorse for open holes.",num:[[9,5,-1,2],[9,5,-1,2],[13,6,-2,2]],pri:[0,55,72]},
+  "dist|under":{t:"An understable distance driver",why:"No distance driver in the bag turns. This is the one for big turning shots, tailwinds and rollers.",num:[[9,5,-3,1],[9,5,-3,1],[12,6,-3,2]],pri:[0,45,55]},
+  "dist|over":{t:"An overstable distance driver",why:"No distance driver in the bag handles a headwind. This one stays on its line when the wind would flip the others.",num:[[9,5,0,2],[9,5,0,2],[12,5,-1,3]],pri:[0,40,68]}};
+const bmFmt=n=>n.map((v,i)=>flNum(v,i===2)).join(" | ");
+function bagMapData(me){
+  const L=discs(),inBag=L.filter(d=>d.bag),shelf=L.filter(d=>!d.bag),cells={},loose=[];
+  for(const d of inBag){const r=bmRow(d),c=bmCol(d);if(r&&c)(cells[r+"|"+c]=cells[r+"|"+c]||[]).push(d);else loose.push(d)}
+  const ST=discStats(throwsPlus().filter(t=>t.p===me)).filter(r=>r.flights>=3&&r.avg>0&&r.disc),drives=ST.filter(r=>bmRow(r.disc)!=="putt"),best=(drives.length?drives:ST).reduce((m,r)=>!m||r.avg>m.avg?r:m,null);
+  const reach=best?(best.avg<230?"easy":best.avg<330?"avg":"hard"):null,ri=({easy:0,avg:1,hard:2})[reach||"avg"],has=k=>k==="putt"?BM_COLS.some(c=>cells["putt|"+c[0]])||loose.some(d=>bmRow(d)==="putt"):!!cells[k];
+  const owned=new Set(L.map(d=>d.name.toLowerCase())),maxSp=[9,10,14][ri];
+  const pick=(row,col,num)=>{const out=[],seen=new Set();
+    for(const c of BUY_CAT.filter(c=>!owned.has(c[0].toLowerCase())&&c[2]<=maxSp&&bmRow({speed:c[2]})===row&&(row==="putt"||bmCol({turn:c[4],fade:c[5]})===col))
+      .sort((a,b)=>(Math.abs(a[2]-num[0])+Math.abs(a[4]-num[2])+Math.abs(a[5]-num[3]))-(Math.abs(b[2]-num[0])+Math.abs(b[4]-num[2])+Math.abs(b[5]-num[3])))){
+      if(seen.has(c[1])&&out.length<2)continue;seen.add(c[1]);out.push(c);if(out.length===3)break}
+    return out};
+  const ideas=[];
+  if(inBag.length)for(const [k,S] of Object.entries(BM_SPOT)){const pri=S.pri[ri];if(!pri||has(k))continue;const [row,col]=k.split("|"),num=Array.isArray(S.num[0])?S.num[ri]:S.num;
+    const mine=shelf.find(d=>bmRow(d)===row&&(row==="putt"||bmCol(d)===col));
+    ideas.push({key:k,cell:k,pri,ic:"🧩",t:S.t,why:S.why,num,ex:pick(row,col||"stable",num),shelf:mine||null})}
+  // a driver built for a faster throw than this player's measured drives
+  if(reach&&reach!=="hard"){const cap=FL_THROW[reach][1],drv=inBag.filter(d=>bmNum(d)&&["fair","dist"].includes(bmRow(d))),fast=drv.slice().sort((a,b)=>b.speed-a.speed)[0];
+    // only when every driver in the bag is too fast: with a slower one already there, there is nothing to buy
+    if(fast&&drv.every(d=>+d.speed>=cap+3)){const r=ST.find(x=>x.name===fast.name),slow=ST.filter(x=>x.disc.bag&&bmNum(x.disc)&&bmRow(x.disc)==="mid").sort((a,b)=>b.avg-a.avg)[0],num=reach==="easy"?[7,5,-2,1]:[9,5,-2,2];
+      const row=bmRow({speed:num[0]}),col=bmCol({turn:num[2],fade:num[3]}),cell=row+"|"+col,i=ideas.findIndex(x=>x.cell===cell),old=i>=0?ideas.splice(i,1)[0]:null;
+      const proof=r&&slow&&r.avg<=slow.avg+15?` It averages ${Math.round(r.avg)}′ for you, about the same as your ${slow.name} (${Math.round(slow.avg)}′), a midrange.`:"";
+      ideas.push({key:"fast",cell:old?cell:null,pri:88,ic:"🐢",t:`A slower driver than your ${fast.name}`,why:`Your ${fast.name} is a speed ${flNum(+fast.speed)} disc, built for a faster throw than your ${Math.round(best.avg)}′ drives.${proof} A speed ${num[0]} driver will likely fly as far for you, and straighter.`,num,ex:pick(row,col,num),shelf:old?old.shelf:shelf.find(d=>bmRow(d)===row&&bmCol(d)===col)||null})}}
+  // the biggest hole in real distances (the same rule as the Caddy tip)
+  {const S=ST.filter(r=>r.disc.bag).sort((a,b)=>a.avg-b.avg);let gap=null;for(let i=1;i<S.length;i++){const d=S[i].avg-S[i-1].avg;if(d>=60&&(!gap||d>gap[2]))gap=[S[i-1],S[i],d]}
+    if(gap&&bmNum(gap[0].disc)&&bmNum(gap[1].disc)&&+gap[1].disc.speed-+gap[0].disc.speed>=2){const sp=Math.min(maxSp,Math.floor((+gap[0].disc.speed+ +gap[1].disc.speed)/2)),num=[sp,5,-1,sp<=5?1:2],row=bmRow({speed:sp});
+      if(!ideas.some(x=>bmRow({speed:x.num[0]})===row))ideas.push({key:"gap",cell:null,pri:58,ic:"📏",t:`Something between your ${gap[0].name} and your ${gap[1].name}`,why:`Nothing in your bag lands between ${Math.round(gap[0].avg)}′ (${gap[0].name}) and ${Math.round(gap[1].avg)}′ (${gap[1].name}). A speed ${sp} disc should fill that ${Math.round(gap[2])}′ window.`,num,ex:pick(row,bmCol({turn:num[2],fade:num[3]}),num),shelf:null})}}
+  ideas.sort((a,b)=>b.pri-a.pri);
+  const gaps=new Set(ideas.filter(x=>x.cell).map(x=>x.cell));
+  return{inBag,shelf,cells,loose,best,reach,ideas,gaps}}
+let bmAll=false;
+function renderBagMap(){
+  const me=caddyMe(),D=bagMapData(me),chip=d=>`<button type="button" class="bmdisc" data-bmd="${d.id}" title="${esc(d.name)}${bmNum(d)?": "+bmFmt([+d.speed,+d.glide,+d.turn,+d.fade]):""}"><i style="background:${discColor(d)}"></i><span>${esc(d.name)}</span></button>`;
+  const cell=(r,c)=>{const L=D.cells[r+"|"+c]||[],k=r==="putt"?"putt":r+"|"+c,gap=!L.length&&D.gaps.has(k)&&(r!=="putt"||c==="stable");
+    return `<div class="bmcell${gap?" gap":""}${L.length?"":" none"}" data-bmc="${r}|${c}" role="cell">${L.sort((a,b)=>(+a.speed||0)-(+b.speed||0)).map(chip).join("")||(gap?`<button type="button" class="bmgap" data-bmgo="${k}">＋ gap</button>`:`<span aria-label="empty">·</span>`)}</div>`};
+  const throwTxt={easy:"an easy throw",avg:"an average throw",hard:"a hard throw"},shown=bmAll?D.ideas:D.ideas.slice(0,3);
+  const idea=x=>`<section class="bmidea" id="bmi-${x.key.replace("|","-")}" data-bmi="${x.key}"><h4><span aria-hidden="true">${x.ic}</span> ${esc(x.t)}</h4><p>${esc(x.why)}</p>
+    ${x.shelf?`<p class="bmshelf">🎒 You already own one: <b>${esc(x.shelf.name)}</b> is on your shelf. <button type="button" data-bmbag="${x.shelf.id}">Put it in the bag</button></p>`:""}
+    <p class="bmlook">Look for numbers near <b class="num">${bmFmt(x.num)}</b> <button type="button" class="linkb" data-bmsee="${x.num.join(",")}">See how it flies</button></p>
+    ${x.ex.length?`<p class="bmex">For example: ${x.ex.map(c=>`<span><b>${esc(c[0])}</b> <small>${esc(c[1])} · <span class="num">${bmFmt(c.slice(2))}</span></small></span>`).join("")}</p>`:""}</section>`;
+  $("bagmapbody").innerHTML=`
+  <p class="note">${D.inBag.length?`${esc(me)}'s bag, sorted by the four numbers: faster discs higher up, and from discs that turn easily on the left to discs that always fade on the right. The empty spots that matter are marked.`:"Add your discs and tick the ones you carry. The map fills itself in from their four numbers."}</p>
+  <div class="bmgrid" id="bmgrid" role="table" aria-label="Bag map: rows by speed, columns by stability">
+    <div class="bmhead" role="row"><span></span>${BM_COLS.map(([k,l,s])=>`<span role="columnheader"><b>${l}</b><small>${s}</small></span>`).join("")}</div>
+    ${BM_ROWS.map(([r,l,s])=>`<div class="bmrow" role="row"><span class="bmrh" role="rowheader"><b>${l}</b><small>${s}</small></span>${BM_COLS.map(([c])=>cell(r,c)).join("")}</div>`).join("")}
+  </div>
+  <p class="small-note">Tap a disc for its stats. Stability here is turn plus fade: below 0 is understable, 2 or more is overstable. <button type="button" class="linkb" data-openflight>What do the four numbers mean?</button></p>
+  ${D.loose.length?`<p class="bmloose" id="bmloose">Not on the map yet: ${D.loose.map(d=>`<b>${esc(d.name)}</b>`).join(", ")}. Add ${D.loose.length===1?"its":"their"} four numbers and ${D.loose.length===1?"it":"they"} will find ${D.loose.length===1?"its":"their"} spot. <button type="button" id="bmedit">Add numbers</button></p>`:""}
+  <h3 id="bmbuyh">🛒 What should I buy next?</h3>
+  <p class="note" id="bmreach">${D.best?`Your longest average is ${Math.round(D.best.avg)}′ (${esc(D.best.name)}), so these suit ${throwTxt[D.reach]}.`:`No measured drives yet, so these suit an average throw. Mark a few drives with a disc picked and the suggestions get personal.`}</p>
+  <div id="bmbuy">${!D.inBag.length?`<p class="note">Add the discs you carry first.</p>`:D.ideas.length?shown.map(idea).join("")+(D.ideas.length>3&&!bmAll?`<div class="row"><button type="button" id="bmmore">Show ${D.ideas.length-3} more</button></div>`:""):`<section class="bmidea" id="bmfull"><h4><span aria-hidden="true">✅</span> Nothing. Your bag covers the main shots.</h4><p>Every spot that matters for your throw has a disc in it. The best value now is practice: a field session with the discs you own will gain more than a new one.</p></section>`}</div>
+  <p class="small-note">You may not need a new disc at all: one you throw well beats three you do not. Chain Gang earns nothing from these suggestions. The examples are well-known discs with the numbers their makers print, and makers sometimes change them, so check the disc itself.</p>`;
+}
+function openBagMap(){bmAll=false;renderBagMap();if(!$("bagmapd").open)$("bagmapd").showModal();$("bagmapd").scrollTop=0}
+$("bagmapd").addEventListener("click",e=>{
+  const d=e.target.closest("[data-bmd]"),go=e.target.closest("[data-bmgo]"),see=e.target.closest("[data-bmsee]"),bg=e.target.closest("[data-bmbag]");
+  if(d){e.preventDefault();openCard(d.dataset.bmd)}
+  else if(go){e.preventDefault();bmAll=true;renderBagMap();const x=bagMapData(caddyMe()).ideas.find(i=>i.cell===go.dataset.bmgo),el=x&&$("bmi-"+x.key.replace("|","-"));if(el){el.scrollIntoView({block:"center",behavior:"smooth"});el.classList.add("hit");setTimeout(()=>el.classList.remove("hit"),1600)}}
+  else if(see){e.preventDefault();const [speed,glide,turn,fade]=see.dataset.bmsee.split(",").map(Number),D=bagMapData(caddyMe());if(D.reach){fl.thr=D.reach;ls.set("cg-flthrow",fl.thr)}openFlight({speed,glide,turn,fade,name:""})}
+  else if(bg){e.preventDefault();const L=discs(),x=L.find(q=>q.id===bg.dataset.bmbag);if(x){x.bag=true;saveDiscs(L);renderBagMap()}}
+  else if(e.target.closest("#bmmore")){e.preventDefault();bmAll=true;renderBagMap()}
+  else if(e.target.closest("#bmedit")){e.preventDefault();$("bagmapd").close();openDiscs("edit")}});
+$("bagmapd").addEventListener("close",()=>{if($("discd").open)discTab("bag");renderCaddy()});
+$("dcard").addEventListener("close",()=>{if($("bagmapd").open)renderBagMap()});
+$("cdbagmap").onclick=openBagMap;$("dbagmap").onclick=openBagMap;
+document.addEventListener("click",e=>{if(e.target.closest("[data-openbagmap]")){e.preventDefault();if($("flightd").open)$("flightd").close();openBagMap()}});
 }
